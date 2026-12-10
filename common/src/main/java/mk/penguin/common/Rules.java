@@ -10,4 +10,6 @@ public final class Rules {
     public static final double ACCEL = 900;
     public static final double MAX_SPEED = 220;
     public static final double FRICTION = 0.94;
+
+    public static final double ICE_START = 400;
 }

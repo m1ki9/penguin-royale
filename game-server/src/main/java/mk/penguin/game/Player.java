@@ -6,6 +6,7 @@ import mk.penguin.common.Rules;
 final class Player {
     final String id;
     double x, y, vx, vy;
+    boolean alive = true;
     volatile Msg.Input input = new Msg.Input(false, false, false, false);
 
     Player(String id) {
@@ -33,8 +34,12 @@ final class Player {
         y += vy * Rules.DT;
     }
 
+    boolean isOffIce(double iceRadius) {
+        return Math.hypot(x, y) > iceRadius;
+    }
+
     Msg.PlayerState toState() {
-        return new Msg.PlayerState(id, round(x), round(y));
+        return new Msg.PlayerState(id, round(x), round(y), alive);
     }
 
     private static double round(double v) {
