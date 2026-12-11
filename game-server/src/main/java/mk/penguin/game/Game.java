@@ -6,30 +6,47 @@ import mk.penguin.common.Msg;
 import mk.penguin.common.Rules;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class Game {
+    private static final int MAX_NAME = 12;
+
     private final Map<String, Player> players = new ConcurrentHashMap<>();
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private double iceRadius = Rules.ICE_START;
 
-    void join(WebSocketSession session) {
-        Player player = new Player(session.getId());
+    synchronized void join(WebSocketSession session) {
+        int slot = freeSlot();
+        if (slot < 0) {
+            close(session, CloseStatus.POLICY_VIOLATION.withReason("game is full"));
+            return;
+        }
+        double angle = 2 * Math.PI * slot / Rules.COLORS.length;
+        double r = Rules.ICE_START * Rules.SPAWN_RING;
+        String name = nameFrom(session, "Penguin " + (slot + 1));
+        Player player = new Player(session.getId(), name, Rules.COLORS[slot], Math.cos(angle) * r, Math.sin(angle) * r);
         players.put(player.id, player);
         sessions.put(player.id, session);
         send(session, Json.pack(MessageType.WELCOME, new Msg.Welcome(player.id, iceRadius)));
+        broadcastPlayers();
     }
 
-    void leave(WebSocketSession session) {
-        players.remove(session.getId());
+    synchronized void leave(WebSocketSession session) {
+        boolean removed = players.remove(session.getId()) != null;
         sessions.remove(session.getId());
+        if (removed)
+            broadcastPlayers();
     }
 
     void input(WebSocketSession session, Msg.Input input) {
@@ -62,6 +79,33 @@ public class Game {
         }
     }
 
+    private int freeSlot() {
+        var used = players.values().stream().map(p -> p.color).toList();
+        for (int i = 0; i < Rules.COLORS.length; i++) {
+            if (!used.contains(Rules.COLORS[i]))
+                return i;
+        }
+        return -1;
+    }
+
+    private static String nameFrom(WebSocketSession session, String fallback) {
+        if (session.getUri() == null)
+            return fallback;
+        String raw = UriComponentsBuilder.fromUri(session.getUri()).build().getQueryParams().getFirst("name");
+        if (raw == null)
+            return fallback;
+        String name = URLDecoder.decode(raw, StandardCharsets.UTF_8).replaceAll("[^\\p{L}\\p{N} _-]", "").trim();
+        if (name.length() > MAX_NAME)
+            name = name.substring(0, MAX_NAME).trim();
+        return name.isEmpty() ? fallback : name;
+    }
+
+    private void broadcastPlayers() {
+        var infos = players.values().stream().map(Player::toInfo).toList();
+        String json = Json.pack(MessageType.PLAYERS, new Msg.Players(infos));
+        sessions.values().forEach(s -> send(s, json));
+    }
+
     private void send(WebSocketSession session, String json) {
         try {
             synchronized (session) {
@@ -70,6 +114,13 @@ public class Game {
             }
         } catch (IOException e) {
             leave(session);
+        }
+    }
+
+    private static void close(WebSocketSession session, CloseStatus status) {
+        try {
+            session.close(status);
+        } catch (IOException ignored) {
         }
     }
 }

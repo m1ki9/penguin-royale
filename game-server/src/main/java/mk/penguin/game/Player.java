@@ -4,13 +4,21 @@ import mk.penguin.common.Msg;
 import mk.penguin.common.Rules;
 
 final class Player {
-    final String id;
+    final String id, name, color;
     double x, y, vx, vy;
     boolean alive = true;
     volatile Msg.Input input = new Msg.Input(false, false, false, false);
 
-    Player(String id) {
+    Player(String id, String name, String color, double x, double y) {
         this.id = id;
+        this.name = name;
+        this.color = color;
+        this.x = x;
+        this.y = y;
+    }
+
+    Msg.PlayerInfo toInfo() {
+        return new Msg.PlayerInfo(id, name, color);
     }
 
     void step() {
