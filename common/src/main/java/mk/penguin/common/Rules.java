@@ -1,7 +1,8 @@
 package mk.penguin.common;
 
 public final class Rules {
-    private Rules() {}
+    private Rules() {
+    }
 
     public static final int TICK_RATE = 20;
     public static final long TICK_MS = 1000 / TICK_RATE;
@@ -12,4 +13,7 @@ public final class Rules {
     public static final double FRICTION = 0.94;
 
     public static final double ICE_START = 400;
+    public static final double SPAWN_RING = 0.55;
+
+    public static final String[] COLORS = { "red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan" };
 }
