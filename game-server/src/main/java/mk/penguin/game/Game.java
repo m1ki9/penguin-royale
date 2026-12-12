@@ -25,6 +25,8 @@ public class Game {
     private final Map<String, Player> players = new ConcurrentHashMap<>();
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private double iceRadius = Rules.ICE_START;
+    private final Collisions collisions = new Collisions();
+    private long tickCount;
 
     synchronized void join(WebSocketSession session) {
         int slot = freeSlot();
@@ -62,7 +64,12 @@ public class Game {
             if (p.alive)
                 p.step();
         }
+        var hits = collisions.resolve(new ArrayList<>(players.values()), ++tickCount);
         resolveFalls();
+        for (Msg.Collision hit : hits) {
+            String event = Json.pack(MessageType.COLLISION, hit);
+            sessions.values().forEach(s -> send(s, event));
+        }
         for (Player p : players.values())
             states.add(p.toState());
         String json = Json.pack(MessageType.STATE, new Msg.State(iceRadius, states));
