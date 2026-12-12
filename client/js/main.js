@@ -4,6 +4,9 @@ const WATER_COLOR = '#1d5f8a';
 const ICE_FILL = 0xe8f6fc;
 const ICE_EDGE = 0x8fd0f5;
 const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'];
+const DIRS = ['down', 'up', 'left', 'right'];
+const PUSH_FIRST_FRAME = 72;
+const HURT_FIRST_FRAME = 104;
 const LABEL_STYLE = { fontFamily: 'monospace', fontSize: '14px', color: '#ffffff', stroke: '#0d1f3c', strokeThickness: 4 };
 
 class GameScene extends Phaser.Scene {
@@ -30,6 +33,10 @@ class GameScene extends Phaser.Scene {
         frameRate: 12,
         repeat: 0,
       });
+      DIRS.forEach((dir, row) => {
+        this.addAnim(c, `push_${dir}`, PUSH_FIRST_FRAME + row * 8, 4, 12);
+        this.addAnim(c, `hurt_${dir}`, HURT_FIRST_FRAME + row * 8, 2, 8);
+      });
     }
     this.scale.on('resize', () => this.fitCamera());
     this.keys = this.input.keyboard.addKeys({
@@ -38,6 +45,15 @@ class GameScene extends Phaser.Scene {
     });
     this.connect();
     this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => this.sendInput() });
+  }
+
+  addAnim(color, name, first, count, frameRate) {
+    this.anims.create({
+      key: `${name}_${color}`,
+      frames: this.anims.generateFrameNumbers(`penguin_${color}`, { start: first, end: first + count - 1 }),
+      frameRate,
+      repeat: 0,
+    });
   }
 
   connect() {
@@ -52,6 +68,9 @@ class GameScene extends Phaser.Scene {
       }
       if (msg.type === 'PLAYERS') {
         this.infos = new Map(msg.data.players.map((info) => [info.id, info]));
+      }
+      if (msg.type === 'COLLISION') {
+        this.showHit(msg.data);
       }
       if (msg.type === 'STATE') {
         this.drawIce(msg.data.iceRadius);
@@ -126,12 +145,37 @@ class GameScene extends Phaser.Scene {
     return { info, sprite, label, you };
   }
 
+  showHit(hit) {
+    const pusher = this.penguins.get(hit.pusherId);
+    const victim = this.penguins.get(hit.victimId);
+    if (!pusher || !victim) return;
+    const dx = victim.sprite.x - pusher.sprite.x;
+    const dy = victim.sprite.y - pusher.sprite.y;
+    this.act(pusher, 'push', this.direction(dx, dy));
+    this.act(victim, 'hurt', this.direction(-dx, -dy));
+    if (hit.victimId === this.myId) this.cameras.main.shake(100, 0.004);
+  }
+
+  direction(dx, dy) {
+    if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? 'left' : 'right';
+    return dy < 0 ? 'up' : 'down';
+  }
+
+  act(penguin, action, dir) {
+    if (penguin.falling) return;
+    penguin.sprite.play(`${action}_${dir}_${penguin.info.color}`);
+    penguin.sprite.once('animationcomplete', () => {
+      if (!penguin.falling) penguin.sprite.setFrame(0);
+    });
+  }
+
   fall(penguin, x, y) {
     if (penguin.falling) return;
     penguin.falling = true;
     penguin.label.setVisible(false);
     penguin.you?.setVisible(false);
     penguin.sprite.setPosition(x, y);
+    penguin.sprite.off('animationcomplete');
     penguin.sprite.play(`drown_${penguin.info.color}`);
     penguin.sprite.once('animationcomplete', () => penguin.sprite.setVisible(false));
   }
