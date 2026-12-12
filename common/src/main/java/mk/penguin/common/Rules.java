@@ -12,6 +12,11 @@ public final class Rules {
     public static final double MAX_SPEED = 220;
     public static final double FRICTION = 0.94;
 
+    public static final double PLAYER_RADIUS = 16;
+    public static final double PUSH_FACTOR = 1.9;
+    public static final double PUSH_BASE = 160;
+    public static final int HIT_COOLDOWN_TICKS = 6;
+
     public static final double ICE_START = 400;
     public static final double SPAWN_RING = 0.55;
 

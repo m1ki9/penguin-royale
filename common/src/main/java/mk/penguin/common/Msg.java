@@ -23,4 +23,7 @@ public final class Msg {
 
     public record State(double iceRadius, List<PlayerState> players) {
     }
+
+    public record Collision(String pusherId, String victimId, double x, double y, double power) {
+    }
 }
