@@ -274,6 +274,7 @@ class GameScene extends Phaser.Scene {
 
   render(players) {
     const present = new Set();
+    this.bars.clear();
     for (const p of players) {
       const info = this.infos.get(p.id);
       if (!info) continue;
