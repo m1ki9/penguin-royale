@@ -47,12 +47,62 @@
       opacity: 0.85;
     }
 
+        #h-log {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+    }
+
+    #h-log div {
+      font-size: 14px;
+      padding: 6px 10px;
+      background: rgba(11, 29, 51, 0.7);
+      border-radius: 4px;
+      animation: fadein 0.2s;
+    }
+
+    @keyframes fadein {
+      from {
+        opacity: 0;
+        transform: translateY(-4px);
+      }
+    }
+
+    #h-dead {
+      position: absolute;
+      left: 50%;
+      bottom: 60px;
+      transform: translateX(-50%);
+      font-size: 22px;
+      padding: 12px 20px;
+      background: rgba(11, 29, 51, 0.85);
+      border-radius: 8px;
+    }
+
+    #h-mute {
+      position: absolute;
+      right: 12px;
+      bottom: 10px;
+      font-size: 13px;
+      padding: 6px 10px;
+      background: rgba(11, 29, 51, 0.7);
+      border-radius: 4px;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+
+    #h-mute.off {
+      opacity: 0.5;
+    }
+
     #h-help {
       position: absolute;
       bottom: 10px;
-      left: 0;
-      right: 0;
-      text-align: center;
+      left: 12px;
       font-size: 13px;
       opacity: 0.7;
     }
@@ -143,6 +193,9 @@
       <div id="h-shrink"></div>
     </div>
     <div id="h-center"></div>
+    <div id="h-log"></div>
+    <div id="h-dead" class="hidden"></div>
+    <div id="h-mute"></div>
     <div id="h-help">Arrows / WASD: move &middot; hold SPACE to charge a dash, release to dash</div>
   </div>
 
@@ -153,6 +206,7 @@
   </section>
 
   <script src="lib/phaser.min.js"></script>
+  <script src="js/audio.js"></script>
   <script src="js/main.js"></script>
 </body>
 
