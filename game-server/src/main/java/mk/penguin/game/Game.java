@@ -42,6 +42,7 @@ public class Game {
     private long runTicks;
     private int lastCountdown;
     private int shrinkIdx;
+    private Holes holes = new Holes();
 
     synchronized void join(WebSocketSession session) {
         if (sessions.size() >= Rules.COLORS.length) {
@@ -134,6 +135,7 @@ public class Game {
         }
         var hits = collisions.resolve(new ArrayList<>(players.values()), runTicks);
         updateIce();
+        holes.update(runTicks, iceRadius);
         resolveFalls();
         for (Msg.Collision hit : hits)
             broadcast(Json.pack(MessageType.COLLISION, hit));
@@ -170,7 +172,7 @@ public class Game {
 
     private void resolveFalls() {
         for (Player p : players.values()) {
-            if (p.alive && p.isOffIce(iceRadius))
+            if (p.alive && (p.isOffIce(iceRadius) || holes.isOverHole(p)))
                 eliminate(p);
         }
     }
@@ -216,6 +218,7 @@ public class Game {
         collisions = new Collisions();
         iceRadius = Rules.ICE_START;
         shrinkIdx = 0;
+        holes = new Holes();
         int slot = 0;
         for (String id : names.keySet())
             addPlayer(id, slot++);
@@ -268,8 +271,9 @@ public class Game {
         var states = players.values().stream().map(Player::toState).toList();
         long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
         double radius = Math.round(iceRadius * 10) / 10.0;
-        broadcast(
-                Json.pack(MessageType.STATE, new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states)));
+        var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states,
+                holes.holeStates(), holes.crackStates(runTicks));
+        broadcast(Json.pack(MessageType.STATE, state));
     }
 
     private void broadcast(String json) {

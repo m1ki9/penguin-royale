@@ -11,7 +11,7 @@ public final class Rules {
     public static final double ACCEL = 900;
     public static final double MAX_SPEED = 220;
     public static final double FRICTION = 0.94;
-    
+
     public static final int DASH_CHARGE_TICKS = 20;
     public static final int DASH_MIN_TICKS = 3;
     public static final double DASH_MIN_SPEED = 180;
@@ -36,6 +36,12 @@ public final class Rules {
     public static final double[] SHRINK_RADIUS = { 320, 240, 170, 110 };
     public static final long SHRINK_WARN_MS = 3_000;
     public static final long SUDDEN_DEATH_MS = 30_000;
+    public static final long FIRST_HOLE_MS = 15_000;
+    public static final long HOLE_WARN_MS = 2_000;
+    public static final int MAX_HOLES = 6;
+    public static final double HOLE_MIN_R = 30;
+    public static final double HOLE_MAX_R = 50;
+    public static final double HOLE_EDGE_GAP = 40;
     public static final double SPAWN_RING = 0.55;
 
     public static final String[] COLORS = { "red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan" };

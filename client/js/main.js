@@ -21,6 +21,9 @@ const BAR_WIDTH = 32;
 const CHARGE_COLOR = 0x8fd0f5;
 const FULL_CHARGE_COLOR = 0xffd84a;
 const COOLDOWN_COLOR = 0x6d7f99;
+const HOLE_WARN_MS = 2000;
+const HOLE_ART_SIZE = 28;
+const CRACK_ART_SIZE = 30;
 const $ = (id) => document.getElementById(id);
 const LABEL_STYLE = { fontFamily: 'monospace', fontSize: '14px', color: '#ffffff', stroke: '#0d1f3c', strokeThickness: 4 };
 
@@ -33,6 +36,8 @@ class GameScene extends Phaser.Scene {
   }
 
   preload() {
+    this.load.atlas('tiles', 'tiles/tiles.png', 'tiles/tiles.json');
+
     for (const c of COLORS) {
       this.load.spritesheet(`penguin_${c}`, `character/penguin_${c}.png`, { frameWidth: 32, frameHeight: 32 });
     }
@@ -43,6 +48,14 @@ class GameScene extends Phaser.Scene {
     this.cameras.main.centerOn(0, 0);
     this.ice = this.add.graphics().setDepth(0);
     this.bars = this.add.graphics().setDepth(3);
+    this.holeSprites = new Map();
+    this.crackSprites = new Map();
+    this.anims.create({
+      key: 'hole_open',
+      frames: [1, 2, 3, 4].map((i) => ({ key: 'tiles', frame: `hole_${i}` })),
+      frameRate: 12,
+      repeat: 0,
+    });
     for (const c of COLORS) {
       this.anims.create({
         key: `drown_${c}`,
@@ -118,7 +131,9 @@ class GameScene extends Phaser.Scene {
     this.phase = state.phase;
     const warnOver = this.warn && Date.now() > this.warn.until;
     if (warnOver) this.warn = null;
-    this.drawIce(state.iceRadius, warnOver); this.render(state.players);
+    this.drawIce(state.iceRadius, warnOver);
+    this.syncHoles(state.holes, state.cracks);
+    this.render(state.players);
     this.updateHud(state);
   }
 
@@ -305,6 +320,42 @@ class GameScene extends Phaser.Scene {
     this.time.delayedCall(DASH_SLIDE_MS, () => {
       if (!penguin.falling && sprite.anims.currentAnim?.key.startsWith('slide')) sprite.stop().setFrame(0);
     });
+  }
+
+  syncHoles(holes, cracks) {
+    const holeIds = new Set(holes.map((h) => h.id));
+    for (const h of holes) {
+      if (this.holeSprites.has(h.id)) continue;
+      this.crackSprites.get(h.id)?.destroy();
+      this.crackSprites.delete(h.id);
+      const sprite = this.add.sprite(h.x, h.y, 'tiles', 'hole_1').setDepth(0.5).setScale((h.r * 2) / HOLE_ART_SIZE);
+      sprite.play('hole_open');
+      this.holeSprites.set(h.id, sprite);
+    }
+    for (const [id, sprite] of this.holeSprites) {
+      if (!holeIds.has(id)) {
+        sprite.destroy();
+        this.holeSprites.delete(id);
+      }
+    }
+
+    const crackIds = new Set(cracks.map((c) => c.id));
+    for (const c of cracks) {
+      let sprite = this.crackSprites.get(c.id);
+      if (!sprite) {
+        sprite = this.add.image(c.x, c.y, 'tiles', 'crack_1').setDepth(0.5).setRotation(c.id * 1.7);
+        this.crackSprites.set(c.id, sprite);
+      }
+      const done = 1 - c.inMs / HOLE_WARN_MS; // 0 -> 1 while the crack grows
+      sprite.setFrame(done < 0.34 ? 'crack_1' : done < 0.67 ? 'crack_2' : 'crack_3');
+      sprite.setScale(((c.r * 2) / CRACK_ART_SIZE) * (0.5 + 0.5 * done)).setAlpha(0.6 + 0.4 * done);
+    }
+    for (const [id, sprite] of this.crackSprites) {
+      if (!crackIds.has(id)) {
+        sprite.destroy();
+        this.crackSprites.delete(id);
+      }
+    }
   }
 
   addPenguin(info, x, y) {
