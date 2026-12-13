@@ -24,6 +24,13 @@ const COOLDOWN_COLOR = 0x6d7f99;
 const HOLE_WARN_MS = 2000;
 const HOLE_ART_SIZE = 28;
 const CRACK_ART_SIZE = 30;
+const LOG_LINES = 3;
+const LOG_MS = 7000;
+const HIT_FX_GAP_MS = 250;
+const HIT_SFX_GAP_MS = 350;
+const HARD_HIT = 120;
+const SPLASH_COLOR = 0xd8f2ff;
+const ICE_CHIP_COLOR = 0x6fa8d6;
 const $ = (id) => document.getElementById(id);
 const LABEL_STYLE = { fontFamily: 'monospace', fontSize: '14px', color: '#ffffff', stroke: '#0d1f3c', strokeThickness: 4 };
 
@@ -48,6 +55,15 @@ class GameScene extends Phaser.Scene {
     this.cameras.main.centerOn(0, 0);
     this.ice = this.add.graphics().setDepth(0);
     this.bars = this.add.graphics().setDepth(3);
+    this.add.graphics().fillStyle(0xffffff, 1).fillRect(0, 0, 3, 3).generateTexture('px', 3, 3).destroy();
+    this.fx = this.add.particles(0, 0, 'px', {
+      lifespan: 600,
+      speed: { min: 50, max: 170 },
+      scale: { start: 2.6, end: 0 },
+      alpha: { start: 1, end: 0 },
+      gravityY: 120,
+      emitting: false,
+    }).setDepth(4);
     this.holeSprites = new Map();
     this.crackSprites = new Map();
     this.anims.create({
@@ -77,6 +93,12 @@ class GameScene extends Phaser.Scene {
       up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT',
       w: 'W', a: 'A', s: 'S', d: 'D', space: 'SPACE',
     });
+
+    window.addEventListener('keydown', () => audio.unlock());
+    window.addEventListener('pointerdown', () => audio.unlock());
+    this.input.keyboard.on('keydown-M', () => toggleMute());
+    $('h-mute').onclick = () => toggleMute();
+    showMute();
     this.connect();
     this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => this.sendInput() });
   }
@@ -106,12 +128,20 @@ class GameScene extends Phaser.Scene {
       if (msg.type === 'COLLISION') {
         this.showHit(msg.data);
       }
+      if (msg.type === 'DASH') {
+        this.onDash(msg.data);
+      }
+      if (msg.type === 'PLAYER_FELL') {
+        this.onFell(msg.data);
+      }
       if (msg.type === 'ICE_SHRINK_WARNING') {
+        sfx.shrinkWarn();
         this.warn = { radius: msg.data.newRadius, until: Date.now() + msg.data.inMs + 200 };
         this.drawIce(this.iceRadius, true);
       }
       if (msg.type === 'ICE_SHRINK') {
         this.warn = null;
+        sfx.shrink()
         this.cameras.main.shake(250, 0.002);
       }
       if (msg.type === 'COUNTDOWN') {
@@ -137,9 +167,43 @@ class GameScene extends Phaser.Scene {
     this.updateHud(state);
   }
 
-  onCountdown(secondsLeft) {
-    if (secondsLeft === 0) this.goUntil = Date.now() + GO_MS;
-    else this.countdown = secondsLeft;
+    onCountdown(secondsLeft) {
+    if (secondsLeft === 0) {
+      this.goUntil = Date.now() + GO_MS;
+      sfx.go();
+    } else {
+      this.countdown = secondsLeft;
+      sfx.beep();
+    }
+  }
+
+  onDash(dash) {
+    this.fx.setParticleTint(ICE_CHIP_COLOR);
+    this.fx.explode(6, dash.x, dash.y);
+    if (dash.playerId === this.myId) sfx.dash();
+  }
+
+  onFell(fell) {
+    const penguin = this.penguins.get(fell.playerId);
+    if (penguin && fell.reason !== 'left') {
+      this.fx.setParticleTint(SPLASH_COLOR);
+      this.fx.explode(14, penguin.sprite.x, penguin.sprite.y);
+      sfx.splash();
+      this.cameras.main.shake(100, 0.0015);
+    }
+    const who = this.nameOf(fell.playerId);
+    const how = { hole: 'fell through a hole', left: 'left the match' }[fell.reason] || 'fell into the water';
+    logLine(fell.pushedBy ? `${this.nameOf(fell.pushedBy)} pushed ${who} into the water!` : `${who} ${how}`);
+
+    if (fell.playerId === this.myId && fell.reason !== 'left') {
+      const by = fell.pushedBy ? `${this.nameOf(fell.pushedBy)} pushed you in!` : 'You fell in!';
+      $('h-dead').textContent = `${by} Place: ${fell.place}/${this.infos.size}`;
+      this.deadTimer = setTimeout(() => $('h-dead').classList.remove('hidden'), 900);
+    }
+  }
+
+  nameOf(id) {
+    return this.infos.get(id)?.name ?? '?';
   }
 
   updateHud(state) {
@@ -195,6 +259,10 @@ class GameScene extends Phaser.Scene {
 
   onGameOver(result) {
     this.nextMatchAt = Date.now() + RESULTS_MS;
+    clearTimeout(this.deadTimer);
+    $('h-dead').classList.add('hidden');
+    if (result.winnerId === this.myId) sfx.win();
+    else if (this.infos.has(this.myId)) sfx.lose();
     const winner = this.penguins.get(result.winnerId);
     if (winner) this.celebrate(winner);
     const winnerName = result.ranking.find((r) => r.playerId === result.winnerId)?.name;
@@ -224,7 +292,10 @@ class GameScene extends Phaser.Scene {
 
   clearRound() {
     clearTimeout(this.overTimer);
+    clearTimeout(this.deadTimer);
     $('over').classList.add('hidden');
+    $('h-dead').classList.add('hidden');
+    $('h-log').replaceChildren();
     for (const penguin of this.penguins.values()) this.removePenguin(penguin);
     this.penguins.clear();
     this.winner = null;
@@ -274,6 +345,7 @@ class GameScene extends Phaser.Scene {
 
   render(players) {
     const present = new Set();
+    this.bars.clear();
     for (const p of players) {
       const info = this.infos.get(p.id);
       if (!info) continue;
@@ -326,6 +398,7 @@ class GameScene extends Phaser.Scene {
     const holeIds = new Set(holes.map((h) => h.id));
     for (const h of holes) {
       if (this.holeSprites.has(h.id)) continue;
+      if (this.crackSprites.has(h.id)) sfx.hole(); 
       this.crackSprites.get(h.id)?.destroy();
       this.crackSprites.delete(h.id);
       const sprite = this.add.sprite(h.x, h.y, 'tiles', 'hole_1').setDepth(0.5).setScale((h.r * 2) / HOLE_ART_SIZE);
@@ -343,10 +416,11 @@ class GameScene extends Phaser.Scene {
     for (const c of cracks) {
       let sprite = this.crackSprites.get(c.id);
       if (!sprite) {
+        if (c.inMs > HOLE_WARN_MS - 300) sfx.crack();
         sprite = this.add.image(c.x, c.y, 'tiles', 'crack_1').setDepth(0.5).setRotation(c.id * 1.7);
         this.crackSprites.set(c.id, sprite);
       }
-      const done = 1 - c.inMs / HOLE_WARN_MS; // 0 -> 1 while the crack grows
+      const done = 1 - c.inMs / HOLE_WARN_MS; 
       sprite.setFrame(done < 0.34 ? 'crack_1' : done < 0.67 ? 'crack_2' : 'crack_3');
       sprite.setScale(((c.r * 2) / CRACK_ART_SIZE) * (0.5 + 0.5 * done)).setAlpha(0.6 + 0.4 * done);
     }
@@ -382,7 +456,18 @@ class GameScene extends Phaser.Scene {
     const dy = victim.sprite.y - pusher.sprite.y;
     this.act(pusher, 'push', this.direction(dx, dy));
     this.act(victim, 'hurt', this.direction(-dx, -dy));
-    if (hit.victimId === this.myId) this.cameras.main.shake(100, 0.004);
+
+    const now = this.time.now;
+    if (now - (victim.lastHitFx || 0) > HIT_FX_GAP_MS) {
+      this.fx.setParticleTint(ICE_CHIP_COLOR);
+      this.fx.explode(Math.min(10, 4 + Math.round(hit.power / 40)), hit.x, hit.y);
+      victim.lastHitFx = now;
+    }
+    if (now - (victim.lastHitSfx || 0) > HIT_SFX_GAP_MS) {
+      sfx.hit(hit.power);
+      victim.lastHitSfx = now;
+    }
+    if (hit.victimId === this.myId && hit.power > HARD_HIT) this.cameras.main.shake(100, 0.004); 
   }
 
   direction(dx, dy) {
@@ -408,6 +493,25 @@ class GameScene extends Phaser.Scene {
     penguin.sprite.play(`drown_${penguin.info.color}`);
     penguin.sprite.once('animationcomplete', () => penguin.sprite.setVisible(false));
   }
+}
+
+function logLine(text) {
+  const log = $('h-log');
+  const div = document.createElement('div');
+  div.textContent = text;
+  log.appendChild(div);
+  while (log.children.length > LOG_LINES) log.firstChild.remove();
+  setTimeout(() => div.remove(), LOG_MS);
+}
+
+function toggleMute() {
+  audio.setMuted(!audio.isMuted());
+  showMute();
+}
+
+function showMute() {
+  $('h-mute').textContent = audio.isMuted() ? 'Sound: off (M)' : 'Sound: on (M)';
+  $('h-mute').classList.toggle('off', audio.isMuted());
 }
 
 function formatTime(ms) {
