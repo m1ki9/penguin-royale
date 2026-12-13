@@ -7,6 +7,10 @@ const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'c
 const DIRS = ['down', 'up', 'left', 'right'];
 const PUSH_FIRST_FRAME = 72;
 const HURT_FIRST_FRAME = 104;
+const MIN_PLAYERS = 2;
+const RESULTS_MS = 8000;
+const GO_MS = 800;
+const $ = (id) => document.getElementById(id);
 const LABEL_STYLE = { fontFamily: 'monospace', fontSize: '14px', color: '#ffffff', stroke: '#0d1f3c', strokeThickness: 4 };
 
 class GameScene extends Phaser.Scene {
@@ -14,6 +18,7 @@ class GameScene extends Phaser.Scene {
     super('game');
     this.penguins = new Map();
     this.infos = new Map();
+    this.phase = null;
   }
 
   preload() {
@@ -37,8 +42,11 @@ class GameScene extends Phaser.Scene {
         this.addAnim(c, `push_${dir}`, PUSH_FIRST_FRAME + row * 8, 4, 12);
         this.addAnim(c, `hurt_${dir}`, HURT_FIRST_FRAME + row * 8, 2, 8);
       });
+      this.addAnim(c, 'cheer', PUSH_FIRST_FRAME, 4, 10, -1);
     }
-    this.scale.on('resize', () => this.fitCamera());
+    this.scale.on('resize', () => {
+      if (!this.winner) this.fitCamera();
+    });
     this.keys = this.input.keyboard.addKeys({
       up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT',
       w: 'W', a: 'A', s: 'S', d: 'D',
@@ -47,12 +55,12 @@ class GameScene extends Phaser.Scene {
     this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => this.sendInput() });
   }
 
-  addAnim(color, name, first, count, frameRate) {
+  addAnim(color, name, first, count, frameRate, repeat = 0) {
     this.anims.create({
       key: `${name}_${color}`,
       frames: this.anims.generateFrameNumbers(`penguin_${color}`, { start: first, end: first + count - 1 }),
       frameRate,
-      repeat: 0,
+      repeat,
     });
   }
 
@@ -72,11 +80,98 @@ class GameScene extends Phaser.Scene {
       if (msg.type === 'COLLISION') {
         this.showHit(msg.data);
       }
+      if (msg.type === 'COUNTDOWN') {
+        this.onCountdown(msg.data.secondsLeft);
+      }
       if (msg.type === 'STATE') {
-        this.drawIce(msg.data.iceRadius);
-        this.render(msg.data.players);
+        this.onState(msg.data);
+      }
+      if (msg.type === 'GAME_OVER') {
+        this.onGameOver(msg.data);
       }
     };
+  }
+
+  onState(state) {
+    if (state.phase === 'WAITING' && this.phase === 'FINISHED') this.clearRound();
+    this.phase = state.phase;
+    this.drawIce(state.iceRadius);
+    this.render(state.players);
+    this.updateHud(state);
+  }
+
+  onCountdown(secondsLeft) {
+    if (secondsLeft === 0) this.goUntil = Date.now() + GO_MS;
+    else this.countdown = secondsLeft;
+  }
+
+  updateHud(state) {
+    const alive = state.players.filter((p) => p.alive).length;
+    const me = state.players.find((p) => p.id === this.myId);
+    $('h-time').textContent = formatTime(state.timeLeftMs);
+    $('h-alive').textContent = state.phase === 'RUNNING' ? `Alive: ${alive}/${state.players.length}` : '';
+
+    let text = '';
+    let big = false;
+    if (state.phase === 'WAITING') {
+      text = `Waiting for players... (${state.players.length}/${MIN_PLAYERS})`;
+    } else if (state.phase === 'COUNTDOWN') {
+      text = String(this.countdown);
+      big = true;
+    } else if (state.phase === 'RUNNING') {
+      if (Date.now() < this.goUntil) {
+        text = 'GO!';
+        big = true;
+      } else if (!me) {
+        text = 'Match in progress - you play next round';
+      } else if (!me.alive) {
+        text = 'You fell in! Watching the rest...';
+      }
+    } else if (state.phase === 'FINISHED' && this.nextMatchAt) {
+      const left = Math.max(0, Math.ceil((this.nextMatchAt - Date.now()) / 1000));
+      $('o-next').textContent = `Next match in ${left}s`;
+    }
+    $('h-center').textContent = text;
+    $('h-center').classList.toggle('big', big);
+  }
+
+  onGameOver(result) {
+    this.nextMatchAt = Date.now() + RESULTS_MS;
+    const winner = this.penguins.get(result.winnerId);
+    if (winner) this.celebrate(winner);
+    const winnerName = result.ranking.find((r) => r.playerId === result.winnerId)?.name;
+    $('o-title').textContent = result.winnerId === this.myId ? 'YOU WIN!' : winnerName ? `Winner: ${winnerName}` : 'Draw';
+
+    const table = $('o-table');
+    table.replaceChildren(row('th', ['Place', 'Name', 'Pushes', 'Survived']));
+    for (const r of result.ranking) {
+      const tr = row('td', [r.place, r.name, r.pushes, formatTime(r.survivedMs)]);
+      if (r.playerId === result.winnerId) tr.classList.add('win');
+      if (r.playerId === this.myId) tr.classList.add('me');
+      table.appendChild(tr);
+    }
+    $('h-center').textContent = '';
+    this.overTimer = setTimeout(() => $('over').classList.remove('hidden'), 1500);
+  }
+
+  celebrate(penguin) {
+    this.winner = penguin;
+    penguin.jumpY = 0;
+    penguin.sprite.play(`cheer_${penguin.info.color}`);
+    penguin.cheer = this.tweens.add({ targets: penguin, jumpY: 14, yoyo: true, repeat: -1, duration: 280, ease: 'Sine.easeOut' });
+    const cam = this.cameras.main;
+    cam.pan(penguin.sprite.x, penguin.sprite.y, 800, 'Sine.easeInOut');
+    cam.zoomTo(2.5, 800, 'Sine.easeInOut');
+  }
+
+  clearRound() {
+    clearTimeout(this.overTimer);
+    $('over').classList.add('hidden');
+    for (const penguin of this.penguins.values()) this.removePenguin(penguin);
+    this.penguins.clear();
+    this.winner = null;
+    this.nextMatchAt = null;
+    this.fitCamera();
   }
 
   drawIce(radius) {
@@ -122,15 +217,14 @@ class GameScene extends Phaser.Scene {
         this.fall(penguin, p.x, p.y);
         continue;
       }
-      penguin.sprite.setPosition(p.x, p.y).setDepth(1 + p.y / 10000);
-      penguin.label.setPosition(p.x, p.y - 30);
-      penguin.you?.setPosition(p.x, p.y - 48);
+      const y = p.y - (penguin.jumpY || 0);
+      penguin.sprite.setPosition(p.x, y).setDepth(1 + p.y / 10000);
+      penguin.label.setPosition(p.x, y - 30);
+      penguin.you?.setPosition(p.x, y - 48);
     }
     for (const [id, penguin] of this.penguins) {
       if (!present.has(id)) {
-        penguin.sprite.destroy();
-        penguin.label.destroy();
-        penguin.you?.destroy();
+        this.removePenguin(penguin);
         this.penguins.delete(id);
       }
     }
@@ -143,6 +237,13 @@ class GameScene extends Phaser.Scene {
       ? this.add.text(x, y - 48, 'YOU', { ...LABEL_STYLE, color: '#ffd84a' }).setOrigin(0.5, 1).setDepth(2)
       : null;
     return { info, sprite, label, you };
+  }
+
+  removePenguin(penguin) {
+    penguin.cheer?.remove();
+    penguin.sprite.destroy();
+    penguin.label.destroy();
+    penguin.you?.destroy();
   }
 
   showHit(hit) {
@@ -179,6 +280,22 @@ class GameScene extends Phaser.Scene {
     penguin.sprite.play(`drown_${penguin.info.color}`);
     penguin.sprite.once('animationcomplete', () => penguin.sprite.setVisible(false));
   }
+}
+
+function formatTime(ms) {
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function row(cell, values) {
+  const tr = document.createElement('tr');
+  values.forEach((value, i) => {
+    const el = document.createElement(cell);
+    el.textContent = value;
+    if (i >= 2) el.className = 'n';
+    tr.appendChild(el);
+  });
+  return tr;
 }
 
 new Phaser.Game({
