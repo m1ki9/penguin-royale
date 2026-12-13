@@ -21,13 +21,20 @@ public final class Msg {
     public record PlayerState(String id, double x, double y, boolean alive) {
     }
 
-    public record State(String phase, double iceRadius, long timeLeftMs, List<PlayerState> players) {
+    public record State(String phase, double iceRadius, long timeLeftMs, long nextShrinkInMs,
+            List<PlayerState> players) {
     }
 
     public record Countdown(int secondsLeft) {
     }
 
     public record Collision(String pusherId, String victimId, double x, double y, double power) {
+    }
+
+    public record IceShrinkWarning(double newRadius, long inMs) {
+    }
+
+    public record IceShrink(double newRadius) {
     }
 
     public record RankEntry(String playerId, String name, int place, int pushes, long survivedMs) {
