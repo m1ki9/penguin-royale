@@ -15,10 +15,10 @@ public final class Msg {
     public record Welcome(String playerId, double iceRadius) {
     }
 
-    public record Input(boolean up, boolean down, boolean left, boolean right) {
+    public record Input(boolean up, boolean down, boolean left, boolean right, boolean slide) {
     }
 
-    public record PlayerState(String id, double x, double y, boolean alive) {
+    public record PlayerState(String id, double x, double y, boolean alive, int charge, int cooldown) {
     }
 
     public record State(String phase, double iceRadius, long timeLeftMs, long nextShrinkInMs,

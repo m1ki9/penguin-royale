@@ -11,6 +11,13 @@ public final class Rules {
     public static final double ACCEL = 900;
     public static final double MAX_SPEED = 220;
     public static final double FRICTION = 0.94;
+    
+    public static final int DASH_CHARGE_TICKS = 20;
+    public static final int DASH_MIN_TICKS = 3;
+    public static final double DASH_MIN_SPEED = 180;
+    public static final double DASH_MAX_SPEED = 450;
+    public static final double CHARGE_ACCEL_MULT = 0.5;
+    public static final int DASH_COOLDOWN_TICKS = 40;
 
     public static final double PLAYER_RADIUS = 16;
     public static final double PUSH_FACTOR = 1.9;
