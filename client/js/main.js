@@ -10,7 +10,6 @@ const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'c
 const DIRS = ['down', 'up', 'left', 'right'];
 const PUSH_FIRST_FRAME = 72;
 const HURT_FIRST_FRAME = 104;
-const MIN_PLAYERS = 2;
 const ICE_MIN = 110;
 const SHRINK_WARN_MS = 3000;
 const RESULTS_MS = 8000;
@@ -167,7 +166,7 @@ class GameScene extends Phaser.Scene {
     this.updateHud(state);
   }
 
-    onCountdown(secondsLeft) {
+  onCountdown(secondsLeft) {
     if (secondsLeft === 0) {
       this.goUntil = Date.now() + GO_MS;
       sfx.go();
@@ -216,7 +215,8 @@ class GameScene extends Phaser.Scene {
     let text = '';
     let big = false;
     if (state.phase === 'WAITING') {
-      text = `Waiting for players... (${state.players.length}/${MIN_PLAYERS})`;
+      const botsIn = Math.ceil(state.botsInMs / 1000);
+      text = botsIn > 0 ? `Waiting for players... bots join in ${botsIn}s` : 'Waiting for players...';
     } else if (state.phase === 'COUNTDOWN') {
       text = String(this.countdown);
       big = true;
@@ -226,8 +226,6 @@ class GameScene extends Phaser.Scene {
         big = true;
       } else if (!me) {
         text = 'Match in progress - you play next round';
-      } else if (!me.alive) {
-        text = 'You fell in! Watching the rest...';
       }
     } else if (state.phase === 'FINISHED' && this.nextMatchAt) {
       const left = Math.max(0, Math.ceil((this.nextMatchAt - Date.now()) / 1000));
@@ -271,7 +269,7 @@ class GameScene extends Phaser.Scene {
     const table = $('o-table');
     table.replaceChildren(row('th', ['Place', 'Name', 'Pushes', 'Survived']));
     for (const r of result.ranking) {
-      const tr = row('td', [r.place, r.name, r.pushes, formatTime(r.survivedMs)]);
+      const tr = row('td', [r.place, r.bot ? `${r.name} (bot)` : r.name, r.pushes, formatTime(r.survivedMs)]);
       if (r.playerId === result.winnerId) tr.classList.add('win');
       if (r.playerId === this.myId) tr.classList.add('me');
       table.appendChild(tr);
@@ -398,7 +396,7 @@ class GameScene extends Phaser.Scene {
     const holeIds = new Set(holes.map((h) => h.id));
     for (const h of holes) {
       if (this.holeSprites.has(h.id)) continue;
-      if (this.crackSprites.has(h.id)) sfx.hole(); 
+      if (this.crackSprites.has(h.id)) sfx.hole();
       this.crackSprites.get(h.id)?.destroy();
       this.crackSprites.delete(h.id);
       const sprite = this.add.sprite(h.x, h.y, 'tiles', 'hole_1').setDepth(0.5).setScale((h.r * 2) / HOLE_ART_SIZE);
@@ -420,7 +418,7 @@ class GameScene extends Phaser.Scene {
         sprite = this.add.image(c.x, c.y, 'tiles', 'crack_1').setDepth(0.5).setRotation(c.id * 1.7);
         this.crackSprites.set(c.id, sprite);
       }
-      const done = 1 - c.inMs / HOLE_WARN_MS; 
+      const done = 1 - c.inMs / HOLE_WARN_MS;
       sprite.setFrame(done < 0.34 ? 'crack_1' : done < 0.67 ? 'crack_2' : 'crack_3');
       sprite.setScale(((c.r * 2) / CRACK_ART_SIZE) * (0.5 + 0.5 * done)).setAlpha(0.6 + 0.4 * done);
     }
@@ -467,7 +465,7 @@ class GameScene extends Phaser.Scene {
       sfx.hit(hit.power);
       victim.lastHitSfx = now;
     }
-    if (hit.victimId === this.myId && hit.power > HARD_HIT) this.cameras.main.shake(100, 0.004); 
+    if (hit.victimId === this.myId && hit.power > HARD_HIT) this.cameras.main.shake(100, 0.004);
   }
 
   direction(dx, dy) {

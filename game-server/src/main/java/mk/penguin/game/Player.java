@@ -7,6 +7,7 @@ final class Player {
     final String id, name, color;
     double x, y, vx, vy;
     boolean alive = true;
+    boolean bot;
     String lastHitBy;
     long lastHitTick;
     int pushes, place;
@@ -24,7 +25,7 @@ final class Player {
     }
 
     Msg.PlayerInfo toInfo() {
-        return new Msg.PlayerInfo(id, name, color);
+        return new Msg.PlayerInfo(id, name, color, bot);
     }
 
     void step() {

@@ -24,6 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class Game {
     private static final int MAX_NAME = 12;
+    private static final String[] BOT_NAMES = { "Pingu", "Frost", "Snowy", "Brr", "Noko", "Tux", "Icy" };
+    private static final long BOT_WAIT_TICKS = Rules.BOT_WAIT_MS / Rules.TICK_MS;
     private static final long COUNTDOWN_TICKS = Rules.COUNTDOWN_MS / Rules.TICK_MS;
     private static final long MAX_MATCH_TICKS = (Rules.MATCH_MS + Rules.SUDDEN_DEATH_MS + 10_000) / Rules.TICK_MS;
     private static final long RESULTS_TICKS = Rules.RESULTS_MS / Rules.TICK_MS;
@@ -43,6 +45,8 @@ public class Game {
     private int lastCountdown;
     private int shrinkIdx;
     private Holes holes = new Holes();
+    private final Bots bots = new Bots();
+    private int botSeq;
 
     synchronized void join(WebSocketSession session) {
         if (sessions.size() >= Rules.COLORS.length) {
@@ -54,7 +58,9 @@ public class Game {
         sessions.put(id, session);
         send(session, Json.pack(MessageType.WELCOME, new Msg.Welcome(id, iceRadius)));
         if (phase == Phase.WAITING || phase == Phase.COUNTDOWN) {
-            addPlayer(id, freeSlot());
+            if (players.size() >= Rules.MAX_PLAYERS)
+                removeOneBot();
+            addPlayer(id, names.get(id), freeSlot());
             broadcastPlayers();
         } else {
             send(session, Json.pack(MessageType.PLAYERS, new Msg.Players(infos())));
@@ -77,9 +83,16 @@ public class Game {
         if (phase == Phase.FINISHED)
             return;
         players.remove(id);
+        if (phase == Phase.COUNTDOWN) {
+            if (humanCount() == 0) {
+                players.values().removeIf(p -> p.bot);
+                phase = Phase.WAITING;
+                phaseTicks = 0;
+            } else {
+                addBots();
+            }
+        }
         broadcastPlayers();
-        if (phase == Phase.COUNTDOWN && players.size() < Rules.MIN_PLAYERS)
-            phase = Phase.WAITING;
     }
 
     void input(WebSocketSession session, Msg.Input input) {
@@ -93,7 +106,10 @@ public class Game {
         phaseTicks++;
         switch (phase) {
             case WAITING -> {
-                if (players.size() >= Rules.MIN_PLAYERS)
+                int humans = humanCount();
+                if (humans == 0)
+                    phaseTicks = 0; // the bot timer starts when the first person arrives
+                if (humans >= Rules.MIN_PLAYERS || (humans >= 1 && phaseTicks >= BOT_WAIT_TICKS))
                     startCountdown();
             }
             case COUNTDOWN -> countdown();
@@ -107,6 +123,8 @@ public class Game {
     }
 
     private void startCountdown() {
+        addBots();
+        broadcastPlayers();
         phase = Phase.COUNTDOWN;
         phaseTicks = 0;
         lastCountdown = Integer.MAX_VALUE;
@@ -129,6 +147,7 @@ public class Game {
 
     private void runRound() {
         runTicks++;
+        bots.think(players.values(), holes.holeStates(), holes.crackStates(runTicks), iceRadius, runTicks);
         for (Player p : players.values()) {
             if (!p.alive)
                 continue;
@@ -193,10 +212,12 @@ public class Game {
         p.vy = 0;
         p.survivedMs = runTicks * Rules.TICK_MS;
         Player pusher = p.lastHitBy == null ? null : players.get(p.lastHitBy);
-        boolean pushed = pusher != null && !reason.equals("left") && runTicks - p.lastHitTick <= Rules.PUSH_CREDIT_TICKS;
+        boolean pushed = pusher != null && !reason.equals("left")
+                && runTicks - p.lastHitTick <= Rules.PUSH_CREDIT_TICKS;
         if (pushed)
             pusher.pushes++;
-        broadcast(Json.pack(MessageType.PLAYER_FELL, new Msg.PlayerFell(p.id, pushed ? pusher.id : null, p.place, reason)));
+        broadcast(Json.pack(MessageType.PLAYER_FELL,
+                new Msg.PlayerFell(p.id, pushed ? pusher.id : null, p.place, reason)));
     }
 
     private static double round(double v) {
@@ -216,7 +237,7 @@ public class Game {
         for (int i = 0; i < order.size(); i++) {
             Player p = order.get(i);
             p.place = i + 1;
-            ranking.add(new Msg.RankEntry(p.id, p.name, p.place, p.pushes, p.survivedMs));
+            ranking.add(new Msg.RankEntry(p.id, p.name, p.place, p.pushes, p.survivedMs, p.bot));
         }
         String winnerId = aliveCount() == 1 ? order.get(0).id : null;
         phase = Phase.FINISHED;
@@ -233,17 +254,42 @@ public class Game {
         holes = new Holes();
         int slot = 0;
         for (String id : names.keySet())
-            addPlayer(id, slot++);
+            addPlayer(id, names.get(id), slot++);
         phase = Phase.WAITING;
-        phaseTicks = 0;
+        phaseTicks = BOT_WAIT_TICKS;
         runTicks = 0;
         broadcastPlayers();
     }
 
-    private void addPlayer(String id, int slot) {
+    private Player addPlayer(String id, String name, int slot) {
         double angle = 2 * Math.PI * slot / Rules.COLORS.length;
         double r = Rules.ICE_START * Rules.SPAWN_RING;
-        players.put(id, new Player(id, names.get(id), Rules.COLORS[slot], Math.cos(angle) * r, Math.sin(angle) * r));
+        Player p = new Player(id, name, Rules.COLORS[slot], Math.cos(angle) * r, Math.sin(angle) * r);
+        players.put(id, p);
+        return p;
+    }
+
+    private void addBots() {
+        while (players.size() < Rules.MAX_PLAYERS) {
+            int slot = freeSlot();
+            String id = "bot-" + (++botSeq);
+            addPlayer(id, BOT_NAMES[botSeq % BOT_NAMES.length], slot).bot = true;
+        }
+    }
+
+    private void removeOneBot() {
+        players.values().stream().filter(p -> p.bot).reduce((a, b) -> b)
+                .ifPresent(b -> players.remove(b.id));
+    }
+
+    private int humanCount() {
+        return (int) players.values().stream().filter(p -> !p.bot).count();
+    }
+
+    private long botsInMs() {
+        if (phase != Phase.WAITING || humanCount() != 1)
+            return 0;
+        return Math.max(0, (BOT_WAIT_TICKS - phaseTicks) * Rules.TICK_MS);
     }
 
     private int aliveCount() {
@@ -283,7 +329,7 @@ public class Game {
         var states = players.values().stream().map(Player::toState).toList();
         long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
         double radius = Math.round(iceRadius * 10) / 10.0;
-        var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states,
+        var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), botsInMs(), states,
                 holes.holeStates(), holes.crackStates(runTicks));
         broadcast(Json.pack(MessageType.STATE, state));
     }
