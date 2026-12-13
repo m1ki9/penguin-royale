@@ -12,6 +12,7 @@ final class Player {
     int pushes, place;
     long survivedMs;
     int charge, dashCd;
+    boolean justDashed;
     volatile Msg.Input input = new Msg.Input(false, false, false, false, false);
 
     Player(String id, String name, String color, double x, double y) {
@@ -78,6 +79,7 @@ final class Player {
         vx += dx / dl * speed;
         vy += dy / dl * speed;
         dashCd = Rules.DASH_COOLDOWN_TICKS;
+        justDashed = true;
     }
 
     boolean isOffIce(double iceRadius) {

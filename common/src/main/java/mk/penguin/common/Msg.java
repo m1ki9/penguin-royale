@@ -37,6 +37,12 @@ public final class Msg {
     public record Collision(String pusherId, String victimId, double x, double y, double power) {
     }
 
+    public record Dash(String playerId, double x, double y) {
+    }
+
+    public record PlayerFell(String playerId, String pushedBy, int place, String reason) {
+    }
+
     public record IceShrinkWarning(double newRadius, long inMs) {
     }
 

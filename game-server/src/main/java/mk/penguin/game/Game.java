@@ -71,7 +71,7 @@ public class Game {
             return;
         if (phase == Phase.RUNNING) {
             if (player.alive)
-                eliminate(player);
+                eliminate(player, "left");
             return;
         }
         if (phase == Phase.FINISHED)
@@ -130,8 +130,13 @@ public class Game {
     private void runRound() {
         runTicks++;
         for (Player p : players.values()) {
-            if (p.alive)
-                p.step();
+            if (!p.alive)
+                continue;
+            p.step();
+            if (p.justDashed) {
+                p.justDashed = false;
+                broadcast(Json.pack(MessageType.DASH, new Msg.Dash(p.id, round(p.x), round(p.y))));
+            }
         }
         var hits = collisions.resolve(new ArrayList<>(players.values()), runTicks);
         updateIce();
@@ -172,23 +177,30 @@ public class Game {
 
     private void resolveFalls() {
         for (Player p : players.values()) {
-            if (p.alive && (p.isOffIce(iceRadius) || holes.isOverHole(p)))
-                eliminate(p);
+            if (!p.alive)
+                continue;
+            if (holes.isOverHole(p))
+                eliminate(p, "hole");
+            else if (p.isOffIce(iceRadius))
+                eliminate(p, "edge");
         }
     }
 
-    /**
-     * The player is out: their place is how many were still alive, counting them.
-     */
-    private void eliminate(Player p) {
+    private void eliminate(Player p, String reason) {
         p.place = aliveCount();
         p.alive = false;
         p.vx = 0;
         p.vy = 0;
         p.survivedMs = runTicks * Rules.TICK_MS;
         Player pusher = p.lastHitBy == null ? null : players.get(p.lastHitBy);
-        if (pusher != null && runTicks - p.lastHitTick <= Rules.PUSH_CREDIT_TICKS)
+        boolean pushed = pusher != null && !reason.equals("left") && runTicks - p.lastHitTick <= Rules.PUSH_CREDIT_TICKS;
+        if (pushed)
             pusher.pushes++;
+        broadcast(Json.pack(MessageType.PLAYER_FELL, new Msg.PlayerFell(p.id, pushed ? pusher.id : null, p.place, reason)));
+    }
+
+    private static double round(double v) {
+        return Math.round(v * 10) / 10.0;
     }
 
     private void finish() {
