@@ -1,14 +1,130 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <title>Penguin Royale</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #0b1d33; overflow: hidden; }
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #0b1d33;
+      overflow: hidden;
+    }
+
+    body {
+      font-family: monospace;
+      color: #fff;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    #hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      text-shadow: 0 2px 0 #0d1f3c;
+    }
+
+    #h-top {
+      position: absolute;
+      top: 12px;
+      left: 0;
+      right: 0;
+      text-align: center;
+    }
+
+    #h-time {
+      font-size: 32px;
+      font-weight: bold;
+    }
+
+    #h-alive {
+      font-size: 16px;
+      opacity: 0.85;
+    }
+
+    #h-center {
+      position: absolute;
+      top: 40%;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 28px;
+      font-weight: bold;
+    }
+
+    #h-center.big {
+      font-size: 96px;
+    }
+
+    #over {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(11, 29, 51, 0.82);
+    }
+
+    #o-title {
+      font-size: 44px;
+      margin: 0 0 20px;
+    }
+
+    #o-table {
+      border-collapse: collapse;
+      font-size: 18px;
+      min-width: 420px;
+    }
+
+    #o-table th,
+    #o-table td {
+      padding: 6px 14px;
+      text-align: left;
+      border-bottom: 1px solid #2c4a6e;
+    }
+
+    #o-table .n {
+      text-align: right;
+    }
+
+    #o-table tr.win td {
+      color: #ffd84a;
+    }
+
+    #o-table tr.me td {
+      font-weight: bold;
+    }
+
+    #o-next {
+      margin-top: 20px;
+      opacity: 0.8;
+    }
   </style>
 </head>
+
 <body>
+  <div id="hud">
+    <div id="h-top">
+      <div id="h-time">3:00</div>
+      <div id="h-alive"></div>
+    </div>
+    <div id="h-center"></div>
+  </div>
+
+  <section id="over" class="hidden">
+    <h2 id="o-title">Match over</h2>
+    <table id="o-table"></table>
+    <div id="o-next"></div>
+  </section>
+
   <script src="lib/phaser.min.js"></script>
   <script src="js/main.js"></script>
 </body>
+
 </html>

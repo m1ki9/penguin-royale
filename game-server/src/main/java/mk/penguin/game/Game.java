@@ -15,40 +15,69 @@ import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class Game {
     private static final int MAX_NAME = 12;
+    private static final long COUNTDOWN_TICKS = Rules.COUNTDOWN_MS / Rules.TICK_MS;
+    private static final long MATCH_TICKS = Rules.MATCH_MS / Rules.TICK_MS;
+    private static final long RESULTS_TICKS = Rules.RESULTS_MS / Rules.TICK_MS;
+
+    enum Phase {
+        WAITING, COUNTDOWN, RUNNING, FINISHED
+    }
 
     private final Map<String, Player> players = new ConcurrentHashMap<>();
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, String> names = new LinkedHashMap<>();
     private double iceRadius = Rules.ICE_START;
-    private final Collisions collisions = new Collisions();
-    private long tickCount;
+    private Collisions collisions = new Collisions();
+    private Phase phase = Phase.WAITING;
+    private long phaseTicks;
+    private long runTicks;
+    private int lastCountdown;
 
     synchronized void join(WebSocketSession session) {
-        int slot = freeSlot();
-        if (slot < 0) {
+        if (sessions.size() >= Rules.COLORS.length) {
             close(session, CloseStatus.POLICY_VIOLATION.withReason("game is full"));
             return;
         }
-        double angle = 2 * Math.PI * slot / Rules.COLORS.length;
-        double r = Rules.ICE_START * Rules.SPAWN_RING;
-        String name = nameFrom(session, "Penguin " + (slot + 1));
-        Player player = new Player(session.getId(), name, Rules.COLORS[slot], Math.cos(angle) * r, Math.sin(angle) * r);
-        players.put(player.id, player);
-        sessions.put(player.id, session);
-        send(session, Json.pack(MessageType.WELCOME, new Msg.Welcome(player.id, iceRadius)));
-        broadcastPlayers();
+        String id = session.getId();
+        names.put(id, nameFrom(session, "Penguin " + (names.size() + 1)));
+        sessions.put(id, session);
+        send(session, Json.pack(MessageType.WELCOME, new Msg.Welcome(id, iceRadius)));
+        if (phase == Phase.WAITING || phase == Phase.COUNTDOWN) {
+            addPlayer(id, freeSlot());
+            broadcastPlayers();
+        } else {
+            send(session, Json.pack(MessageType.PLAYERS, new Msg.Players(infos())));
+        }
     }
 
     synchronized void leave(WebSocketSession session) {
-        boolean removed = players.remove(session.getId()) != null;
-        sessions.remove(session.getId());
-        if (removed)
-            broadcastPlayers();
+        String id = session.getId();
+        if (sessions.remove(id) == null)
+            return;
+        names.remove(id);
+        Player player = players.get(id);
+        if (player == null)
+            return;
+        if (phase == Phase.RUNNING) {
+            if (player.alive)
+                eliminate(player);
+            return;
+        }
+        if (phase == Phase.FINISHED)
+            return;
+        players.remove(id);
+        broadcastPlayers();
+        if (phase == Phase.COUNTDOWN && players.size() < Rules.MIN_PLAYERS)
+            phase = Phase.WAITING;
     }
 
     void input(WebSocketSession session, Msg.Input input) {
@@ -58,32 +87,125 @@ public class Game {
     }
 
     @Scheduled(fixedRate = 50)
-    void tick() {
-        var states = new ArrayList<Msg.PlayerState>();
+    synchronized void tick() {
+        phaseTicks++;
+        switch (phase) {
+            case WAITING -> {
+                if (players.size() >= Rules.MIN_PLAYERS)
+                    startCountdown();
+            }
+            case COUNTDOWN -> countdown();
+            case RUNNING -> runRound();
+            case FINISHED -> {
+                if (phaseTicks >= RESULTS_TICKS)
+                    newRound();
+            }
+        }
+        broadcastState();
+    }
+
+    private void startCountdown() {
+        phase = Phase.COUNTDOWN;
+        phaseTicks = 0;
+        lastCountdown = Integer.MAX_VALUE;
+        countdown();
+    }
+
+    private void countdown() {
+        long ticksLeft = Math.max(0, COUNTDOWN_TICKS - phaseTicks);
+        int secondsLeft = (int) Math.ceil(ticksLeft * Rules.TICK_MS / 1000.0);
+        if (secondsLeft < lastCountdown) {
+            lastCountdown = secondsLeft;
+            broadcast(Json.pack(MessageType.COUNTDOWN, new Msg.Countdown(secondsLeft)));
+        }
+        if (ticksLeft == 0) {
+            phase = Phase.RUNNING;
+            phaseTicks = 0;
+            runTicks = 0;
+        }
+    }
+
+    private void runRound() {
+        runTicks++;
         for (Player p : players.values()) {
             if (p.alive)
                 p.step();
         }
-        var hits = collisions.resolve(new ArrayList<>(players.values()), ++tickCount);
+        var hits = collisions.resolve(new ArrayList<>(players.values()), runTicks);
         resolveFalls();
-        for (Msg.Collision hit : hits) {
-            String event = Json.pack(MessageType.COLLISION, hit);
-            sessions.values().forEach(s -> send(s, event));
-        }
-        for (Player p : players.values())
-            states.add(p.toState());
-        String json = Json.pack(MessageType.STATE, new Msg.State(iceRadius, states));
-        sessions.values().forEach(s -> send(s, json));
+        for (Msg.Collision hit : hits)
+            broadcast(Json.pack(MessageType.COLLISION, hit));
+        if (aliveCount() <= 1 || runTicks >= MATCH_TICKS)
+            finish();
     }
 
     private void resolveFalls() {
         for (Player p : players.values()) {
-            if (p.alive && p.isOffIce(iceRadius)) {
-                p.alive = false;
-                p.vx = 0;
-                p.vy = 0;
-            }
+            if (p.alive && p.isOffIce(iceRadius))
+                eliminate(p);
         }
+    }
+
+    /**
+     * The player is out: their place is how many were still alive, counting them.
+     */
+    private void eliminate(Player p) {
+        p.place = aliveCount();
+        p.alive = false;
+        p.vx = 0;
+        p.vy = 0;
+        p.survivedMs = runTicks * Rules.TICK_MS;
+        Player pusher = p.lastHitBy == null ? null : players.get(p.lastHitBy);
+        if (pusher != null && runTicks - p.lastHitTick <= Rules.PUSH_CREDIT_TICKS)
+            pusher.pushes++;
+    }
+
+    private void finish() {
+        long t = runTicks * Rules.TICK_MS;
+        players.values().stream().filter(p -> p.alive).forEach(p -> p.survivedMs = t);
+        var order = players.values().stream()
+                .sorted(Comparator.<Player>comparingInt(p -> p.alive ? 0 : 1)
+                        .thenComparing(Comparator.comparingLong((Player p) -> p.survivedMs).reversed())
+                        .thenComparingInt(p -> p.place)
+                        .thenComparing(p -> p.id))
+                .toList();
+        var ranking = new ArrayList<Msg.RankEntry>();
+        for (int i = 0; i < order.size(); i++) {
+            Player p = order.get(i);
+            p.place = i + 1;
+            ranking.add(new Msg.RankEntry(p.id, p.name, p.place, p.pushes, p.survivedMs));
+        }
+        String winnerId = aliveCount() == 1 ? order.get(0).id : null;
+        phase = Phase.FINISHED;
+        phaseTicks = 0;
+        broadcastState();
+        broadcast(Json.pack(MessageType.GAME_OVER, new Msg.GameOver(winnerId, ranking)));
+    }
+
+    /**
+     * Everyone still connected, including those who watched the last match, gets a
+     * fresh penguin.
+     */
+    private void newRound() {
+        players.clear();
+        collisions = new Collisions();
+        int slot = 0;
+        for (String id : names.keySet())
+            addPlayer(id, slot++);
+        phase = Phase.WAITING;
+        phaseTicks = 0;
+        runTicks = 0;
+        broadcastPlayers();
+    }
+
+    private void addPlayer(String id, int slot) {
+        double angle = 2 * Math.PI * slot / Rules.COLORS.length;
+        double r = Rules.ICE_START * Rules.SPAWN_RING;
+        players.put(id, new Player(id, names.get(id), Rules.COLORS[slot], Math.cos(angle) * r, Math.sin(angle) * r));
+    }
+
+    private int aliveCount() {
+        return (int) players.values().stream().filter(p -> p.alive).count();
     }
 
     private int freeSlot() {
@@ -107,9 +229,21 @@ public class Game {
         return name.isEmpty() ? fallback : name;
     }
 
+    private List<Msg.PlayerInfo> infos() {
+        return players.values().stream().map(Player::toInfo).toList();
+    }
+
     private void broadcastPlayers() {
-        var infos = players.values().stream().map(Player::toInfo).toList();
-        String json = Json.pack(MessageType.PLAYERS, new Msg.Players(infos));
+        broadcast(Json.pack(MessageType.PLAYERS, new Msg.Players(infos())));
+    }
+
+    private void broadcastState() {
+        var states = players.values().stream().map(Player::toState).toList();
+        long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
+        broadcast(Json.pack(MessageType.STATE, new Msg.State(phase.name(), iceRadius, timeLeft, states)));
+    }
+
+    private void broadcast(String json) {
         sessions.values().forEach(s -> send(s, json));
     }
 

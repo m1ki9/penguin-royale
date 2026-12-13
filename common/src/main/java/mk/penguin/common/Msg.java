@@ -21,9 +21,18 @@ public final class Msg {
     public record PlayerState(String id, double x, double y, boolean alive) {
     }
 
-    public record State(double iceRadius, List<PlayerState> players) {
+    public record State(String phase, double iceRadius, long timeLeftMs, List<PlayerState> players) {
+    }
+
+    public record Countdown(int secondsLeft) {
     }
 
     public record Collision(String pusherId, String victimId, double x, double y, double power) {
+    }
+
+    public record RankEntry(String playerId, String name, int place, int pushes, long survivedMs) {
+    }
+
+    public record GameOver(String winnerId, List<RankEntry> ranking) {
     }
 }

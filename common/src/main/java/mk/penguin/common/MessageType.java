@@ -1,5 +1,5 @@
 package mk.penguin.common;
 
 public enum MessageType {
-    WELCOME, PLAYERS, INPUT, STATE, COLLISION
+    WELCOME, PLAYERS, COUNTDOWN, INPUT, STATE, COLLISION, GAME_OVER
 }

@@ -65,6 +65,8 @@ final class Collisions {
         b.vy += ny * total * (1 - aShare);
 
         Player pusher = aPushes ? a : b, victim = aPushes ? b : a;
+        victim.lastHitBy = pusher.id;
+        victim.lastHitTick = tick;
         return new Msg.Collision(pusher.id, victim.id, (a.x + b.x) / 2, (a.y + b.y) / 2, closing);
     }
 }
