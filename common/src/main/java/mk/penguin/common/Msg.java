@@ -6,6 +6,24 @@ public final class Msg {
     private Msg() {
     }
 
+    public record JoinQueue(String name, boolean solo) {
+    }
+
+    public record QueueJoined(String playerId) {
+    }
+
+    public record QueueStatus(int position, int waiting, long waitedSec) {
+    }
+
+    public record MatchFound(String matchId, String serverUrl, String token) {
+    }
+
+    public record Hello(String matchId, String token) {
+    }
+
+    public record Error(String code, String message) {
+    }
+
     public record PlayerInfo(String id, String name, String color, boolean bot) {
     }
 
@@ -21,7 +39,7 @@ public final class Msg {
     public record PlayerState(String id, double x, double y, boolean alive, int charge, int cooldown) {
     }
 
-    public record State(String phase, double iceRadius, long timeLeftMs, long nextShrinkInMs, long botsInMs,
+    public record State(String phase, double iceRadius, long timeLeftMs, long nextShrinkInMs,
             List<PlayerState> players, List<Hole> holes, List<Crack> cracks) {
     }
 
