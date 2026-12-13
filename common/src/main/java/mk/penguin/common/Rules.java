@@ -26,6 +26,8 @@ public final class Rules {
     public static final long PUSH_CREDIT_TICKS = 3L * TICK_RATE;
 
     public static final int MIN_PLAYERS = 2;
+    public static final int MAX_PLAYERS = 8;
+    public static final long BOT_WAIT_MS = 10_000;
     public static final long COUNTDOWN_MS = 3_000;
     public static final long MATCH_MS = 180_000;
     public static final long RESULTS_MS = 8_000;
