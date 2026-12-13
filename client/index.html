@@ -47,6 +47,23 @@
       opacity: 0.85;
     }
 
+    #h-shrink {
+      font-size: 16px;
+      margin-top: 4px;
+    }
+
+    #h-shrink.blink,
+    #h-time.sd {
+      color: #ff5a4f;
+      animation: blink 1.2s ease-in-out infinite;
+    }
+
+    @keyframes blink {
+      50% {
+        opacity: 0.6;
+      }
+    }
+
     #h-center {
       position: absolute;
       top: 40%;
@@ -113,6 +130,7 @@
     <div id="h-top">
       <div id="h-time">3:00</div>
       <div id="h-alive"></div>
+      <div id="h-shrink"></div>
     </div>
     <div id="h-center"></div>
   </div>
