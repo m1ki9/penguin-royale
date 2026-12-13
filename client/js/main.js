@@ -12,7 +12,6 @@ const PUSH_FIRST_FRAME = 72;
 const HURT_FIRST_FRAME = 104;
 const ICE_MIN = 110;
 const SHRINK_WARN_MS = 3000;
-const RESULTS_MS = 8000;
 const GO_MS = 800;
 const SLIDE_FIRST_FRAME = 40;
 const DASH_SLIDE_MS = 450;
@@ -95,10 +94,14 @@ class GameScene extends Phaser.Scene {
 
     window.addEventListener('keydown', () => audio.unlock());
     window.addEventListener('pointerdown', () => audio.unlock());
-    this.input.keyboard.on('keydown-M', () => toggleMute());
+    this.input.keyboard.on('keydown-M', () => {
+      if (document.activeElement?.tagName !== 'INPUT') toggleMute(); // not while typing a name
+    });
     $('h-mute').onclick = () => toggleMute();
     showMute();
-    this.connect();
+    gameScene = this;
+    this.input.keyboard.disableGlobalCapture(); // let the menu's name field get SPACE and arrows
+    if (pendingMatch) this.play(pendingMatch);
     this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => this.sendInput() });
   }
 
@@ -111,12 +114,22 @@ class GameScene extends Phaser.Scene {
     });
   }
 
-  connect() {
-    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    const name = new URLSearchParams(location.search).get('name') || '';
-    this.ws = new WebSocket(`${scheme}://${location.host}/ws/game?name=${encodeURIComponent(name)}`);
+  /** MATCH_FOUND from the lobby: connect to the game server and show who we are with the token. */
+  play(found) {
+    this.leave();
+    this.input.keyboard.enableGlobalCapture();
+    this.ws = new WebSocket(found.serverUrl);
+    this.ws.onopen = () => this.send('HELLO', { matchId: found.matchId, token: found.token });
+    this.ws.onclose = () => {
+      if (this.phase !== 'FINISHED') showMenu('Lost the connection to the game');
+    };
     this.ws.onmessage = (event) => {
       const msg = JSON.parse(event.data);
+      if (msg.type === 'ERROR') {
+        this.leave();
+        showMenu(msg.data.message);
+        return;
+      }
       if (msg.type === 'WELCOME') {
         this.myId = msg.data.playerId;
         this.drawIce(msg.data.iceRadius);
@@ -155,8 +168,25 @@ class GameScene extends Phaser.Scene {
     };
   }
 
+  /** Close the game connection (if any) and clear the ice for the next match. */
+  leave() {
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.close();
+      this.ws = null;
+    }
+    this.input.keyboard.disableGlobalCapture();
+    this.clearRound();
+    this.phase = null;
+    this.myId = null;
+    this.infos = new Map();
+  }
+
+  send(type, data) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type, v: 1, ts: Date.now(), data }));
+  }
+
   onState(state) {
-    if (state.phase === 'WAITING' && this.phase === 'FINISHED') this.clearRound();
     this.phase = state.phase;
     const warnOver = this.warn && Date.now() > this.warn.until;
     if (warnOver) this.warn = null;
@@ -207,7 +237,6 @@ class GameScene extends Phaser.Scene {
 
   updateHud(state) {
     const alive = state.players.filter((p) => p.alive).length;
-    const me = state.players.find((p) => p.id === this.myId);
     $('h-time').textContent = formatTime(state.timeLeftMs);
     $('h-alive').textContent = state.phase === 'RUNNING' ? `Alive: ${alive}/${state.players.length}` : '';
     this.updateShrinkHud(state);
@@ -215,8 +244,7 @@ class GameScene extends Phaser.Scene {
     let text = '';
     let big = false;
     if (state.phase === 'WAITING') {
-      const botsIn = Math.ceil(state.botsInMs / 1000);
-      text = botsIn > 0 ? `Waiting for players... bots join in ${botsIn}s` : 'Waiting for players...';
+      text = 'Waiting for players...';
     } else if (state.phase === 'COUNTDOWN') {
       text = String(this.countdown);
       big = true;
@@ -224,12 +252,7 @@ class GameScene extends Phaser.Scene {
       if (Date.now() < this.goUntil) {
         text = 'GO!';
         big = true;
-      } else if (!me) {
-        text = 'Match in progress - you play next round';
       }
-    } else if (state.phase === 'FINISHED' && this.nextMatchAt) {
-      const left = Math.max(0, Math.ceil((this.nextMatchAt - Date.now()) / 1000));
-      $('o-next').textContent = `Next match in ${left}s`;
     }
     $('h-center').textContent = text;
     $('h-center').classList.toggle('big', big);
@@ -256,7 +279,6 @@ class GameScene extends Phaser.Scene {
   }
 
   onGameOver(result) {
-    this.nextMatchAt = Date.now() + RESULTS_MS;
     clearTimeout(this.deadTimer);
     $('h-dead').classList.add('hidden');
     if (result.winnerId === this.myId) sfx.win();
@@ -298,7 +320,6 @@ class GameScene extends Phaser.Scene {
     this.penguins.clear();
     this.winner = null;
     this.warn = null;
-    this.nextMatchAt = null;
     this.fitCamera();
   }
 
@@ -329,7 +350,8 @@ class GameScene extends Phaser.Scene {
   }
 
   sendInput() {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.myId) return; // not before WELCOME
+
     const k = this.keys;
     const data = {
       up: k.up.isDown || k.w.isDown,
@@ -338,7 +360,7 @@ class GameScene extends Phaser.Scene {
       right: k.right.isDown || k.d.isDown,
       slide: k.space.isDown,
     };
-    this.ws.send(JSON.stringify({ type: 'INPUT', v: 1, ts: Date.now(), data }));
+    this.send('INPUT', data);
   }
 
   render(players) {
@@ -491,6 +513,20 @@ class GameScene extends Phaser.Scene {
     penguin.sprite.play(`drown_${penguin.info.color}`);
     penguin.sprite.once('animationcomplete', () => penguin.sprite.setVisible(false));
   }
+}
+
+let gameScene = null;
+let pendingMatch = null;
+
+/** Called by lobby.js on MATCH_FOUND. Phaser may still be loading: then the scene starts it in create(). */
+function startMatch(found) {
+  if (gameScene) gameScene.play(found);
+  else pendingMatch = found;
+}
+
+/** Leave the match screen (Play again / Menu on the results). */
+function leaveMatch() {
+  gameScene?.leave();
 }
 
 function logLine(text) {
