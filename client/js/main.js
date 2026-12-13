@@ -15,6 +15,12 @@ const ICE_MIN = 110;
 const SHRINK_WARN_MS = 3000;
 const RESULTS_MS = 8000;
 const GO_MS = 800;
+const SLIDE_FIRST_FRAME = 40;
+const DASH_SLIDE_MS = 450;
+const BAR_WIDTH = 32;
+const CHARGE_COLOR = 0x8fd0f5;
+const FULL_CHARGE_COLOR = 0xffd84a;
+const COOLDOWN_COLOR = 0x6d7f99;
 const $ = (id) => document.getElementById(id);
 const LABEL_STYLE = { fontFamily: 'monospace', fontSize: '14px', color: '#ffffff', stroke: '#0d1f3c', strokeThickness: 4 };
 
@@ -36,6 +42,7 @@ class GameScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(WATER_COLOR);
     this.cameras.main.centerOn(0, 0);
     this.ice = this.add.graphics().setDepth(0);
+    this.bars = this.add.graphics().setDepth(3);
     for (const c of COLORS) {
       this.anims.create({
         key: `drown_${c}`,
@@ -46,6 +53,7 @@ class GameScene extends Phaser.Scene {
       DIRS.forEach((dir, row) => {
         this.addAnim(c, `push_${dir}`, PUSH_FIRST_FRAME + row * 8, 4, 12);
         this.addAnim(c, `hurt_${dir}`, HURT_FIRST_FRAME + row * 8, 2, 8);
+        this.addAnim(c, `slide_${dir}`, SLIDE_FIRST_FRAME + row * 8, 3, 10, -1);
       });
       this.addAnim(c, 'cheer', PUSH_FIRST_FRAME, 4, 10, -1);
     }
@@ -54,7 +62,7 @@ class GameScene extends Phaser.Scene {
     });
     this.keys = this.input.keyboard.addKeys({
       up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT',
-      w: 'W', a: 'A', s: 'S', d: 'D',
+      w: 'W', a: 'A', s: 'S', d: 'D', space: 'SPACE',
     });
     this.connect();
     this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => this.sendInput() });
@@ -244,6 +252,7 @@ class GameScene extends Phaser.Scene {
       down: k.down.isDown || k.s.isDown,
       left: k.left.isDown || k.a.isDown,
       right: k.right.isDown || k.d.isDown,
+      slide: k.space.isDown,
     };
     this.ws.send(JSON.stringify({ type: 'INPUT', v: 1, ts: Date.now(), data }));
   }
@@ -263,10 +272,15 @@ class GameScene extends Phaser.Scene {
         this.fall(penguin, p.x, p.y);
         continue;
       }
+      const dx = p.x - penguin.sprite.x;
+      const dy = p.y - (penguin.sprite.y + (penguin.jumpY || 0));
+      if (penguin.charge > 0 && p.charge === 0 && Math.hypot(dx, dy) > 12) this.dashSlide(penguin, dx, dy);
+      penguin.charge = p.charge;
       const y = p.y - (penguin.jumpY || 0);
       penguin.sprite.setPosition(p.x, y).setDepth(1 + p.y / 10000);
       penguin.label.setPosition(p.x, y - 30);
       penguin.you?.setPosition(p.x, y - 48);
+      this.drawBar(p.x, y + 36, p.charge, p.id === this.myId ? p.cooldown : 0);
     }
     for (const [id, penguin] of this.penguins) {
       if (!present.has(id)) {
@@ -274,6 +288,23 @@ class GameScene extends Phaser.Scene {
         this.penguins.delete(id);
       }
     }
+  }
+
+  drawBar(x, y, charge, cooldown) {
+    const value = charge > 0 ? charge : cooldown;
+    if (value <= 0) return;
+    const color = charge >= 100 ? FULL_CHARGE_COLOR : charge > 0 ? CHARGE_COLOR : COOLDOWN_COLOR;
+    this.bars.fillStyle(0x0d1f3c, 0.8).fillRect(x - BAR_WIDTH / 2 - 1, y - 1, BAR_WIDTH + 2, 6);
+    this.bars.fillStyle(color, 1).fillRect(x - BAR_WIDTH / 2, y, (BAR_WIDTH * value) / 100, 4);
+  }
+
+  dashSlide(penguin, dx, dy) {
+    if (penguin.falling) return;
+    const sprite = penguin.sprite;
+    sprite.play(`slide_${this.direction(dx, dy)}_${penguin.info.color}`);
+    this.time.delayedCall(DASH_SLIDE_MS, () => {
+      if (!penguin.falling && sprite.anims.currentAnim?.key.startsWith('slide')) sprite.stop().setFrame(0);
+    });
   }
 
   addPenguin(info, x, y) {
