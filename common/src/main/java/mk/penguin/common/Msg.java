@@ -22,7 +22,13 @@ public final class Msg {
     }
 
     public record State(String phase, double iceRadius, long timeLeftMs, long nextShrinkInMs,
-            List<PlayerState> players) {
+            List<PlayerState> players, List<Hole> holes, List<Crack> cracks) {
+    }
+
+    public record Hole(int id, double x, double y, double r) {
+    }
+
+    public record Crack(int id, double x, double y, double r, long inMs) {
     }
 
     public record Countdown(int secondsLeft) {
