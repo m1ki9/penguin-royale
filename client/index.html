@@ -179,9 +179,71 @@
       font-weight: bold;
     }
 
-    #o-next {
-      margin-top: 20px;
-      opacity: 0.8;
+    .screen {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #0b1d33;
+    }
+
+    .screen h1 {
+      font-size: 48px;
+      margin: 0 0 12px;
+    }
+
+    .screen h2 {
+      margin: 0;
+    }
+
+    .row {
+      display: flex;
+      gap: 12px;
+    }
+
+    #m-name {
+      font: 20px monospace;
+      padding: 10px 14px;
+      width: 260px;
+      text-align: center;
+      border: 2px solid #2c4a6e;
+      border-radius: 6px;
+      background: #13294a;
+      color: #fff;
+    }
+
+    button {
+      font: bold 18px monospace;
+      padding: 10px 22px;
+      border: none;
+      border-radius: 6px;
+      background: #ffd84a;
+      color: #0b1d33;
+      cursor: pointer;
+    }
+
+    button.alt {
+      background: #2c4a6e;
+      color: #fff;
+    }
+
+    #m-error {
+      min-height: 20px;
+      color: #ff5a4f;
+    }
+
+    .hint {
+      opacity: 0.7;
+      font-size: 14px;
+      margin: 0;
+    }
+
+    #over .row {
+      margin-top: 22px;
     }
   </style>
 </head>
@@ -203,12 +265,34 @@
   <section id="over" class="hidden">
     <h2 id="o-title">Match over</h2>
     <table id="o-table"></table>
-    <div id="o-next"></div>
+    <div class="row">
+      <button id="o-again">Play again</button>
+      <button id="o-menu" class="alt">Menu</button>
+    </div>
+  </section>
+
+  <section id="menu" class="screen hidden">
+    <h1>Penguin Royale</h1>
+    <input id="m-name" maxlength="16" placeholder="Your name" autocomplete="off">
+    <div class="row">
+      <button id="m-play">Play</button>
+      <button id="m-solo" class="alt">Practice vs bots</button>
+    </div>
+    <div id="m-error"></div>
+    <p class="hint">A match starts when 4 players are waiting, or after 30 s with bots in the empty places.</p>
+  </section>
+
+  <section id="queue" class="screen hidden">
+    <h2 id="q-title">Looking for opponents...</h2>
+    <div id="q-status"></div>
+    <p class="hint">Starts at 4 players, or after 30 s with bots in the empty places.</p>
+    <button id="q-cancel" class="alt">Cancel</button>
   </section>
 
   <script src="lib/phaser.min.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/main.js"></script>
+  <script src="js/lobby.js"></script>
 </body>
 
 </html>

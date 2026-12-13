@@ -1,0 +1,123 @@
+// Menu, queue and the lobby connection. On MATCH_FOUND the game takes over (startMatch in main.js).
+const lobby = (() => {
+  const NAME_KEY = 'penguinName';
+  let ws = null;
+  let lastJoin = null;
+  let waitingToSend = null;
+
+  function connect() {
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${scheme}://${location.host}/ws/lobby`);
+    ws.onopen = () => {
+      if (waitingToSend) send(...waitingToSend);
+      waitingToSend = null;
+    };
+    ws.onclose = () => {
+      ws = null;
+      if (!$('queue').classList.contains('hidden')) showMenu('Lost the connection to the lobby');
+    };
+    ws.onmessage = (event) => onMessage(JSON.parse(event.data));
+  }
+
+  function send(type, data) {
+    if (ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type, v: 1, ts: Date.now(), data }));
+    } else {
+      waitingToSend = [type, data]; // (re)connect first, then send
+      if (!ws) connect();
+    }
+  }
+
+  function onMessage(msg) {
+    const d = msg.data;
+    switch (msg.type) {
+      case 'QUEUE_JOINED':
+        showQueue(lastJoin.solo ? 'Starting a practice match...' : 'Looking for opponents...');
+        break;
+      case 'QUEUE_STATUS':
+        $('q-status').textContent = `${d.waiting} waiting · ${d.waitedSec}s`;
+        break;
+      case 'MATCH_FOUND':
+        hideScreens();
+        startMatch(d);
+        break;
+      case 'ERROR':
+        if (d.code === 'NO_SERVER') $('q-status').textContent = d.message; // still in the queue
+        else showMenu(d.message);
+        break;
+    }
+  }
+
+  function join(name, solo) {
+    lastJoin = { name, solo };
+    try {
+      localStorage.setItem(NAME_KEY, name);
+    } catch {
+      // storage blocked: the name just isn't remembered
+    }
+    send('JOIN_QUEUE', { name, solo });
+  }
+
+  function savedName() {
+    const fromUrl = new URLSearchParams(location.search).get('name');
+    try {
+      return fromUrl || localStorage.getItem(NAME_KEY) || '';
+    } catch {
+      return fromUrl || '';
+    }
+  }
+
+  return {
+    join,
+    savedName,
+    cancel: () => send('LEAVE_QUEUE', {}),
+    again: () => lastJoin && join(lastJoin.name, lastJoin.solo),
+  };
+})();
+
+function showMenu(error = '') {
+  leaveMatch();
+  $('menu').classList.remove('hidden');
+  $('queue').classList.add('hidden');
+  $('m-error').textContent = error;
+  $('m-name').focus();
+}
+
+function showQueue(title) {
+  $('menu').classList.add('hidden');
+  $('queue').classList.remove('hidden');
+  $('q-title').textContent = title;
+  $('q-status').textContent = '';
+}
+
+function hideScreens() {
+  $('menu').classList.add('hidden');
+  $('queue').classList.add('hidden');
+}
+
+function joinFromMenu(solo) {
+  const name = $('m-name').value.trim();
+  if (name.length < 3 || name.length > 16) {
+    $('m-error').textContent = 'Name must be 3-16 characters';
+    return;
+  }
+  $('m-error').textContent = '';
+  lobby.join(name, solo);
+}
+
+$('m-name').value = lobby.savedName();
+$('m-play').onclick = () => joinFromMenu(false);
+$('m-solo').onclick = () => joinFromMenu(true);
+$('m-name').onkeydown = (e) => {
+  if (e.key === 'Enter') joinFromMenu(false);
+};
+$('q-cancel').onclick = () => {
+  lobby.cancel();
+  showMenu();
+};
+$('o-again').onclick = () => {
+  leaveMatch();
+  lobby.again();
+};
+$('o-menu').onclick = () => showMenu();
+showMenu();

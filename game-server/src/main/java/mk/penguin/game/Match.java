@@ -1,31 +1,25 @@
 package mk.penguin.game;
 
+import mk.penguin.common.Api;
 import mk.penguin.common.Json;
 import mk.penguin.common.MessageType;
 import mk.penguin.common.Msg;
 import mk.penguin.common.Rules;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.IOException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-@Component
-public class Game {
-    private static final int MAX_NAME = 12;
+/** One match: created by the lobby with its players, joined with a token, ends after the results. */
+final class Match {
     private static final String[] BOT_NAMES = { "Pingu", "Frost", "Snowy", "Brr", "Noko", "Tux", "Icy" };
-    private static final long BOT_WAIT_TICKS = Rules.BOT_WAIT_MS / Rules.TICK_MS;
+    private static final long CONNECT_TICKS = Rules.CONNECT_MS / Rules.TICK_MS;
     private static final long COUNTDOWN_TICKS = Rules.COUNTDOWN_MS / Rules.TICK_MS;
     private static final long MAX_MATCH_TICKS = (Rules.MATCH_MS + Rules.SUDDEN_DEATH_MS + 10_000) / Rules.TICK_MS;
     private static final long RESULTS_TICKS = Rules.RESULTS_MS / Rules.TICK_MS;
@@ -34,97 +28,89 @@ public class Game {
         WAITING, COUNTDOWN, RUNNING, FINISHED
     }
 
+    final String id;
     private final Map<String, Player> players = new ConcurrentHashMap<>();
-    private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
-    private final Map<String, String> names = new LinkedHashMap<>();
+    private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>(); // by playerId
     private double iceRadius = Rules.ICE_START;
-    private Collisions collisions = new Collisions();
+    private final Collisions collisions = new Collisions();
     private Phase phase = Phase.WAITING;
     private long phaseTicks;
     private long runTicks;
     private int lastCountdown;
     private int shrinkIdx;
-    private Holes holes = new Holes();
+    private final Holes holes = new Holes();
     private final Bots bots = new Bots();
     private int botSeq;
+    private boolean over;
 
-    synchronized void join(WebSocketSession session) {
-        if (sessions.size() >= Rules.COLORS.length) {
-            close(session, CloseStatus.POLICY_VIOLATION.withReason("game is full"));
-            return;
+    Match(String id, List<Api.MatchPlayerRef> humans) {
+        this.id = id;
+        int slot = 0;
+        for (var h : humans) {
+            if (slot < Rules.MAX_PLAYERS)
+                addPlayer(h.playerId(), h.name(), slot++);
         }
-        String id = session.getId();
-        names.put(id, nameFrom(session, "Penguin " + (names.size() + 1)));
-        sessions.put(id, session);
-        send(session, Json.pack(MessageType.WELCOME, new Msg.Welcome(id, iceRadius)));
-        if (phase == Phase.WAITING || phase == Phase.COUNTDOWN) {
-            if (players.size() >= Rules.MAX_PLAYERS)
-                removeOneBot();
-            addPlayer(id, names.get(id), freeSlot());
-            broadcastPlayers();
-        } else {
-            send(session, Json.pack(MessageType.PLAYERS, new Msg.Players(infos())));
-        }
+        addBots();
     }
 
-    synchronized void leave(WebSocketSession session) {
-        String id = session.getId();
-        if (sessions.remove(id) == null)
-            return;
-        names.remove(id);
-        Player player = players.get(id);
-        if (player == null)
-            return;
-        if (phase == Phase.RUNNING) {
-            if (player.alive)
-                eliminate(player, "left");
-            return;
-        }
-        if (phase == Phase.FINISHED)
-            return;
-        players.remove(id);
-        if (phase == Phase.COUNTDOWN) {
-            if (humanCount() == 0) {
-                players.values().removeIf(p -> p.bot);
-                phase = Phase.WAITING;
-                phaseTicks = 0;
-            } else {
-                addBots();
-            }
-        }
-        broadcastPlayers();
+    boolean hasPlayer(String playerId) {
+        Player p = players.get(playerId);
+        return p != null && !p.bot;
     }
 
-    void input(WebSocketSession session, Msg.Input input) {
-        Player player = players.get(session.getId());
-        if (player != null && player.alive)
+    boolean isOver() {
+        return over;
+    }
+
+    /** A player arrived with a valid token. A second connection with the same token replaces the first. */
+    synchronized void attach(String playerId, WebSocketSession session) {
+        WebSocketSession old = sessions.put(playerId, session);
+        if (old != null && old != session)
+            close(old, CloseStatus.NORMAL.withReason("connected again"));
+        send(playerId, session, Json.pack(MessageType.WELCOME, new Msg.Welcome(playerId, iceRadius)));
+        send(playerId, session, Json.pack(MessageType.PLAYERS, new Msg.Players(infos())));
+    }
+
+    synchronized void detach(String playerId, WebSocketSession session) {
+        if (!sessions.remove(playerId, session))
+            return;
+        Player p = players.get(playerId);
+        if (phase == Phase.RUNNING && p.alive)
+            eliminate(p, "left");
+    }
+
+    void input(String playerId, Msg.Input input) {
+        Player player = players.get(playerId);
+        if (player != null && !player.bot && player.alive)
             player.input = input;
     }
 
-    @Scheduled(fixedRate = 50)
     synchronized void tick() {
+        if (over)
+            return;
         phaseTicks++;
+        if (phase != Phase.WAITING && sessions.isEmpty()) {
+            end(); // nobody is connected any more: no point simulating for the bots alone
+            return;
+        }
         switch (phase) {
             case WAITING -> {
-                int humans = humanCount();
-                if (humans == 0)
-                    phaseTicks = 0; // the bot timer starts when the first person arrives
-                if (humans >= Rules.MIN_PLAYERS || (humans >= 1 && phaseTicks >= BOT_WAIT_TICKS))
+                if (allConnected() || phaseTicks >= CONNECT_TICKS)
                     startCountdown();
             }
             case COUNTDOWN -> countdown();
             case RUNNING -> runRound();
             case FINISHED -> {
-                if (phaseTicks >= RESULTS_TICKS)
-                    newRound();
+                if (phaseTicks >= RESULTS_TICKS) {
+                    end();
+                    return;
+                }
             }
         }
         broadcastState();
     }
 
     private void startCountdown() {
-        addBots();
-        broadcastPlayers();
         phase = Phase.COUNTDOWN;
         phaseTicks = 0;
         lastCountdown = Integer.MAX_VALUE;
@@ -142,6 +128,10 @@ public class Game {
             phase = Phase.RUNNING;
             phaseTicks = 0;
             runTicks = 0;
+            for (Player p : players.values()) {
+                if (!p.bot && !sessions.containsKey(p.id))
+                    eliminate(p, "left"); // never connected (or left before GO!)
+            }
         }
     }
 
@@ -246,19 +236,11 @@ public class Game {
         broadcast(Json.pack(MessageType.GAME_OVER, new Msg.GameOver(winnerId, ranking)));
     }
 
-    private void newRound() {
-        players.clear();
-        collisions = new Collisions();
-        iceRadius = Rules.ICE_START;
-        shrinkIdx = 0;
-        holes = new Holes();
-        int slot = 0;
-        for (String id : names.keySet())
-            addPlayer(id, names.get(id), slot++);
-        phase = Phase.WAITING;
-        phaseTicks = BOT_WAIT_TICKS;
-        runTicks = 0;
-        broadcastPlayers();
+    /** After the results: close the connections; MatchManager then forgets the match. */
+    private void end() {
+        over = true;
+        sessions.values().forEach(s -> close(s, CloseStatus.NORMAL.withReason("match over")));
+        sessions.clear();
     }
 
     private Player addPlayer(String id, String name, int slot) {
@@ -277,19 +259,8 @@ public class Game {
         }
     }
 
-    private void removeOneBot() {
-        players.values().stream().filter(p -> p.bot).reduce((a, b) -> b)
-                .ifPresent(b -> players.remove(b.id));
-    }
-
-    private int humanCount() {
-        return (int) players.values().stream().filter(p -> !p.bot).count();
-    }
-
-    private long botsInMs() {
-        if (phase != Phase.WAITING || humanCount() != 1)
-            return 0;
-        return Math.max(0, (BOT_WAIT_TICKS - phaseTicks) * Rules.TICK_MS);
+    private boolean allConnected() {
+        return players.values().stream().allMatch(p -> p.bot || sessions.containsKey(p.id));
     }
 
     private int aliveCount() {
@@ -305,18 +276,6 @@ public class Game {
         return -1;
     }
 
-    private static String nameFrom(WebSocketSession session, String fallback) {
-        if (session.getUri() == null)
-            return fallback;
-        String raw = UriComponentsBuilder.fromUri(session.getUri()).build().getQueryParams().getFirst("name");
-        if (raw == null)
-            return fallback;
-        String name = URLDecoder.decode(raw, StandardCharsets.UTF_8).replaceAll("[^\\p{L}\\p{N} _-]", "").trim();
-        if (name.length() > MAX_NAME)
-            name = name.substring(0, MAX_NAME).trim();
-        return name.isEmpty() ? fallback : name;
-    }
-
     private List<Msg.PlayerInfo> infos() {
         return players.values().stream().map(Player::toInfo).toList();
     }
@@ -329,23 +288,23 @@ public class Game {
         var states = players.values().stream().map(Player::toState).toList();
         long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
         double radius = Math.round(iceRadius * 10) / 10.0;
-        var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), botsInMs(), states,
+        var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states,
                 holes.holeStates(), holes.crackStates(runTicks));
         broadcast(Json.pack(MessageType.STATE, state));
     }
 
     private void broadcast(String json) {
-        sessions.values().forEach(s -> send(s, json));
+        sessions.forEach((playerId, s) -> send(playerId, s, json));
     }
 
-    private void send(WebSocketSession session, String json) {
+    private void send(String playerId, WebSocketSession session, String json) {
         try {
             synchronized (session) {
                 if (session.isOpen())
                     session.sendMessage(new TextMessage(json));
             }
         } catch (IOException e) {
-            leave(session);
+            detach(playerId, session);
         }
     }
 
