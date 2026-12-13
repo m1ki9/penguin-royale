@@ -24,6 +24,11 @@ public final class Rules {
     public static final long RESULTS_MS = 8_000;
 
     public static final double ICE_START = 400;
+    public static final double ICE_MIN = 110;
+    public static final long[] SHRINK_AT_MS = { 30_000, 60_000, 90_000, 120_000 };
+    public static final double[] SHRINK_RADIUS = { 320, 240, 170, 110 };
+    public static final long SHRINK_WARN_MS = 3_000;
+    public static final long SUDDEN_DEATH_MS = 30_000;
     public static final double SPAWN_RING = 0.55;
 
     public static final String[] COLORS = { "red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan" };

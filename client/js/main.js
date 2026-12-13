@@ -3,11 +3,16 @@ const SPRITE_SCALE = 2;
 const WATER_COLOR = '#1d5f8a';
 const ICE_FILL = 0xe8f6fc;
 const ICE_EDGE = 0x8fd0f5;
+const DOOMED_FILL = 0xb4c4ee;
+const WARN_COLOR = 0xff5a4f;
+const MIN_VIEW_RADIUS = 60;
 const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'];
 const DIRS = ['down', 'up', 'left', 'right'];
 const PUSH_FIRST_FRAME = 72;
 const HURT_FIRST_FRAME = 104;
 const MIN_PLAYERS = 2;
+const ICE_MIN = 110;
+const SHRINK_WARN_MS = 3000;
 const RESULTS_MS = 8000;
 const GO_MS = 800;
 const $ = (id) => document.getElementById(id);
@@ -80,6 +85,14 @@ class GameScene extends Phaser.Scene {
       if (msg.type === 'COLLISION') {
         this.showHit(msg.data);
       }
+      if (msg.type === 'ICE_SHRINK_WARNING') {
+        this.warn = { radius: msg.data.newRadius, until: Date.now() + msg.data.inMs + 200 };
+        this.drawIce(this.iceRadius, true);
+      }
+      if (msg.type === 'ICE_SHRINK') {
+        this.warn = null;
+        this.cameras.main.shake(250, 0.002);
+      }
       if (msg.type === 'COUNTDOWN') {
         this.onCountdown(msg.data.secondsLeft);
       }
@@ -95,8 +108,9 @@ class GameScene extends Phaser.Scene {
   onState(state) {
     if (state.phase === 'WAITING' && this.phase === 'FINISHED') this.clearRound();
     this.phase = state.phase;
-    this.drawIce(state.iceRadius);
-    this.render(state.players);
+    const warnOver = this.warn && Date.now() > this.warn.until;
+    if (warnOver) this.warn = null;
+    this.drawIce(state.iceRadius, warnOver); this.render(state.players);
     this.updateHud(state);
   }
 
@@ -110,6 +124,7 @@ class GameScene extends Phaser.Scene {
     const me = state.players.find((p) => p.id === this.myId);
     $('h-time').textContent = formatTime(state.timeLeftMs);
     $('h-alive').textContent = state.phase === 'RUNNING' ? `Alive: ${alive}/${state.players.length}` : '';
+    this.updateShrinkHud(state);
 
     let text = '';
     let big = false;
@@ -133,6 +148,26 @@ class GameScene extends Phaser.Scene {
     }
     $('h-center').textContent = text;
     $('h-center').classList.toggle('big', big);
+  }
+
+  updateShrinkHud(state) {
+    const time = $('h-time');
+    const shrink = $('h-shrink');
+    const running = state.phase === 'RUNNING';
+    const sudden = running && state.timeLeftMs <= 0;
+    time.classList.toggle('sd', sudden);
+    if (sudden) time.textContent = 'SUDDEN DEATH';
+    if (!running) {
+      shrink.textContent = '';
+      shrink.classList.remove('blink');
+    } else if (sudden) {
+      shrink.textContent = 'The ice is vanishing!';
+      shrink.classList.add('blink');
+    } else {
+      const label = state.iceRadius <= ICE_MIN ? 'Sudden death in' : 'Ice shrinks in';
+      shrink.textContent = `${label} ${formatTime(state.nextShrinkInMs)}`;
+      shrink.classList.toggle('blink', state.nextShrinkInMs <= SHRINK_WARN_MS);
+    }
   }
 
   onGameOver(result) {
@@ -170,23 +205,34 @@ class GameScene extends Phaser.Scene {
     for (const penguin of this.penguins.values()) this.removePenguin(penguin);
     this.penguins.clear();
     this.winner = null;
+    this.warn = null;
     this.nextMatchAt = null;
     this.fitCamera();
   }
 
-  drawIce(radius) {
-    if (radius === this.iceRadius) return;
+  drawIce(radius, force = false) {
+    if (radius === this.iceRadius && !force) return;
+    const shrankBy = (this.iceRadius ?? radius) - radius;
     this.iceRadius = radius;
     this.ice.clear();
-    this.ice.fillStyle(ICE_FILL, 1).fillCircle(0, 0, radius);
+    if (this.warn) {
+      this.ice.fillStyle(DOOMED_FILL, 1).fillCircle(0, 0, radius);
+      this.ice.fillStyle(ICE_FILL, 1).fillCircle(0, 0, this.warn.radius);
+    } else {
+      this.ice.fillStyle(ICE_FILL, 1).fillCircle(0, 0, radius);
+    }
     this.ice.lineStyle(6, ICE_EDGE, 1).strokeCircle(0, 0, radius);
-    this.fitCamera();
+    if (this.warn) this.ice.lineStyle(3, WARN_COLOR, 0.8).strokeCircle(0, 0, this.warn.radius);
+    this.fitCamera(shrankBy > 20 ? 600 : 0);
   }
 
-  fitCamera() {
-    if (!this.iceRadius) return;
+  fitCamera(duration = 0) {
+    if (!this.iceRadius || this.winner) return;
     const cam = this.cameras.main;
-    cam.setZoom(Math.min(cam.width, cam.height) / (this.iceRadius * 2 + 80));
+    const r = Math.max(this.iceRadius, MIN_VIEW_RADIUS);
+    const zoom = Math.min(cam.width, cam.height) / (r * 2 + 80);
+    if (duration > 0) cam.zoomTo(zoom, duration, 'Sine.easeInOut');
+    else cam.setZoom(zoom);
     cam.centerOn(0, 0);
   }
 

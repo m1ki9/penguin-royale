@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class Game {
     private static final int MAX_NAME = 12;
     private static final long COUNTDOWN_TICKS = Rules.COUNTDOWN_MS / Rules.TICK_MS;
-    private static final long MATCH_TICKS = Rules.MATCH_MS / Rules.TICK_MS;
+    private static final long MAX_MATCH_TICKS = (Rules.MATCH_MS + Rules.SUDDEN_DEATH_MS + 10_000) / Rules.TICK_MS;
     private static final long RESULTS_TICKS = Rules.RESULTS_MS / Rules.TICK_MS;
 
     enum Phase {
@@ -41,6 +41,7 @@ public class Game {
     private long phaseTicks;
     private long runTicks;
     private int lastCountdown;
+    private int shrinkIdx;
 
     synchronized void join(WebSocketSession session) {
         if (sessions.size() >= Rules.COLORS.length) {
@@ -132,11 +133,39 @@ public class Game {
                 p.step();
         }
         var hits = collisions.resolve(new ArrayList<>(players.values()), runTicks);
+        updateIce();
         resolveFalls();
         for (Msg.Collision hit : hits)
             broadcast(Json.pack(MessageType.COLLISION, hit));
-        if (aliveCount() <= 1 || runTicks >= MATCH_TICKS)
+        if (aliveCount() <= 1 || runTicks >= MAX_MATCH_TICKS)
             finish();
+    }
+
+    private void updateIce() {
+        long t = runTicks * Rules.TICK_MS;
+        if (shrinkIdx < Rules.SHRINK_AT_MS.length) {
+            long at = Rules.SHRINK_AT_MS[shrinkIdx];
+            double newRadius = Rules.SHRINK_RADIUS[shrinkIdx];
+            if (t == at - Rules.SHRINK_WARN_MS)
+                broadcast(Json.pack(MessageType.ICE_SHRINK_WARNING,
+                        new Msg.IceShrinkWarning(newRadius, Rules.SHRINK_WARN_MS)));
+            if (t >= at) {
+                iceRadius = newRadius;
+                shrinkIdx++;
+                broadcast(Json.pack(MessageType.ICE_SHRINK, new Msg.IceShrink(newRadius)));
+            }
+        } else if (t > Rules.MATCH_MS) {
+            double melted = Math.min(1.0, (double) (t - Rules.MATCH_MS) / Rules.SUDDEN_DEATH_MS);
+            iceRadius = Rules.ICE_MIN * (1 - melted);
+        }
+    }
+
+    private long nextShrinkInMs() {
+        if (phase != Phase.RUNNING)
+            return 0;
+        long t = runTicks * Rules.TICK_MS;
+        long next = shrinkIdx < Rules.SHRINK_AT_MS.length ? Rules.SHRINK_AT_MS[shrinkIdx] : Rules.MATCH_MS;
+        return Math.max(0, next - t);
     }
 
     private void resolveFalls() {
@@ -182,13 +211,11 @@ public class Game {
         broadcast(Json.pack(MessageType.GAME_OVER, new Msg.GameOver(winnerId, ranking)));
     }
 
-    /**
-     * Everyone still connected, including those who watched the last match, gets a
-     * fresh penguin.
-     */
     private void newRound() {
         players.clear();
         collisions = new Collisions();
+        iceRadius = Rules.ICE_START;
+        shrinkIdx = 0;
         int slot = 0;
         for (String id : names.keySet())
             addPlayer(id, slot++);
@@ -240,7 +267,9 @@ public class Game {
     private void broadcastState() {
         var states = players.values().stream().map(Player::toState).toList();
         long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
-        broadcast(Json.pack(MessageType.STATE, new Msg.State(phase.name(), iceRadius, timeLeft, states)));
+        double radius = Math.round(iceRadius * 10) / 10.0;
+        broadcast(
+                Json.pack(MessageType.STATE, new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states)));
     }
 
     private void broadcast(String json) {
