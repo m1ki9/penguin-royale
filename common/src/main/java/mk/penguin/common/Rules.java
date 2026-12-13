@@ -16,6 +16,12 @@ public final class Rules {
     public static final double PUSH_FACTOR = 1.9;
     public static final double PUSH_BASE = 160;
     public static final int HIT_COOLDOWN_TICKS = 6;
+    public static final long PUSH_CREDIT_TICKS = 3L * TICK_RATE;
+
+    public static final int MIN_PLAYERS = 2;
+    public static final long COUNTDOWN_MS = 3_000;
+    public static final long MATCH_MS = 180_000;
+    public static final long RESULTS_MS = 8_000;
 
     public static final double ICE_START = 400;
     public static final double SPAWN_RING = 0.55;

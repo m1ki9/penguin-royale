@@ -7,6 +7,10 @@ final class Player {
     final String id, name, color;
     double x, y, vx, vy;
     boolean alive = true;
+    String lastHitBy;
+    long lastHitTick;
+    int pushes, place;
+    long survivedMs;
     volatile Msg.Input input = new Msg.Input(false, false, false, false);
 
     Player(String id, String name, String color, double x, double y) {
