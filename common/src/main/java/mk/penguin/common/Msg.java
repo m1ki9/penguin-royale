@@ -6,7 +6,7 @@ public final class Msg {
     private Msg() {
     }
 
-    public record JoinQueue(String name, boolean solo) {
+    public record JoinQueue(String name, String clientId, boolean solo) {
     }
 
     public record QueueJoined(String playerId) {
