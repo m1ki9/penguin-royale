@@ -95,12 +95,12 @@ class GameScene extends Phaser.Scene {
     window.addEventListener('keydown', () => audio.unlock());
     window.addEventListener('pointerdown', () => audio.unlock());
     this.input.keyboard.on('keydown-M', () => {
-      if (document.activeElement?.tagName !== 'INPUT') toggleMute(); // not while typing a name
+      if (document.activeElement?.tagName !== 'INPUT') toggleMute();
     });
     $('h-mute').onclick = () => toggleMute();
     showMute();
     gameScene = this;
-    this.input.keyboard.disableGlobalCapture(); // let the menu's name field get SPACE and arrows
+    this.input.keyboard.disableGlobalCapture();
     if (pendingMatch) this.play(pendingMatch);
     this.time.addEvent({ delay: TICK_MS, loop: true, callback: () => this.sendInput() });
   }
@@ -114,11 +114,11 @@ class GameScene extends Phaser.Scene {
     });
   }
 
-  /** MATCH_FOUND from the lobby: connect to the game server and show who we are with the token. */
   play(found) {
     this.leave();
     this.input.keyboard.enableGlobalCapture();
-    this.ws = new WebSocket(found.serverUrl);
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    this.ws = new WebSocket(`${scheme}://${location.host}${found.serverUrl}`);
     this.ws.onopen = () => this.send('HELLO', { matchId: found.matchId, token: found.token });
     this.ws.onclose = () => {
       if (this.phase !== 'FINISHED') showMenu('Lost the connection to the game');
@@ -168,7 +168,6 @@ class GameScene extends Phaser.Scene {
     };
   }
 
-  /** Close the game connection (if any) and clear the ice for the next match. */
   leave() {
     if (this.ws) {
       this.ws.onclose = null;
@@ -350,7 +349,7 @@ class GameScene extends Phaser.Scene {
   }
 
   sendInput() {
-    if (!this.myId) return; // not before WELCOME
+    if (!this.myId) return;
 
     const k = this.keys;
     const data = {
@@ -518,13 +517,11 @@ class GameScene extends Phaser.Scene {
 let gameScene = null;
 let pendingMatch = null;
 
-/** Called by lobby.js on MATCH_FOUND. Phaser may still be loading: then the scene starts it in create(). */
 function startMatch(found) {
   if (gameScene) gameScene.play(found);
   else pendingMatch = found;
 }
 
-/** Leave the match screen (Play again / Menu on the results). */
 function leaveMatch() {
   gameScene?.leave();
 }
