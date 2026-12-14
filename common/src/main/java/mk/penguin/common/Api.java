@@ -12,7 +12,10 @@ public final class Api {
     public record CreateMatchReq(String matchId, List<MatchPlayerRef> players) {
     }
 
-    public record CreateMatchRes(String matchId, String wsUrl) {
+    public record CreateMatchRes(String matchId, String serverId) {
+    }
+
+    public record Heartbeat(String serverId, String url, int activeMatches, int capacity, int connections, ServerStats stats) {
     }
 
     public record ServerStats(long upSec, double tickAvgMs, double tickMaxMs, int connections,

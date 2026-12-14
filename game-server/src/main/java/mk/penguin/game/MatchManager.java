@@ -22,27 +22,61 @@ public class MatchManager {
 
     private final Map<String, Match> matches = new ConcurrentHashMap<>();
     private final long startedAt = System.currentTimeMillis();
-    private final long[] tickNanos = new long[100]; // the last 5 s of ticks
+    private final long[] tickNanos = new long[100];
     private int tickCount;
     private long rateAt = System.nanoTime(), lastIn, lastOut;
     private volatile double inPerSec, outPerSec;
-    private final ScheduledExecutorService statsSender = Executors.newSingleThreadScheduledExecutor();
+    private final ScheduledExecutorService background = Executors.newSingleThreadScheduledExecutor();
     private final RestClient rest;
+    private final String serverId;
+    private final String publicUrl;
+    private final String lobbyUrl;
     private final String statsUrl;
+    private final int capacity;
 
-    MatchManager(@Value("${stats.url}") String statsUrl) {
+    MatchManager(@Value("${game.server-id}") String serverId,
+            @Value("${game.public-http-url}") String publicUrl,
+            @Value("${game.capacity}") int capacity,
+            @Value("${lobby.url}") String lobbyUrl,
+            @Value("${stats.url}") String statsUrl) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(1000);
         factory.setReadTimeout(3000);
         this.rest = RestClient.builder().requestFactory(factory).build();
+        this.serverId = serverId;
+        this.publicUrl = publicUrl;
+        this.capacity = capacity;
+        this.lobbyUrl = lobbyUrl;
         this.statsUrl = statsUrl;
+        background.scheduleAtFixedRate(this::heartbeat, 0, 1, TimeUnit.SECONDS);
     }
 
-    Match create(Api.CreateMatchReq req) {
+    String serverId() {
+        return serverId;
+    }
+
+    boolean isFull() {
+        return matches.size() >= capacity;
+    }
+
+    private void heartbeat() {
+        try {
+            var stats = stats();
+            rest.post().uri(lobbyUrl + "/internal/register")
+                    .body(new Api.Heartbeat(serverId, publicUrl, matches.size(), capacity, stats.connections(), stats))
+                    .retrieve().toBodilessEntity();
+        } catch (Exception e) {
+            log.debug("lobby unreachable: {}", e.getMessage());
+        }
+    }
+
+    synchronized Match create(Api.CreateMatchReq req) {
+        if (isFull())
+            return null;
         var match = new Match(req.matchId(), req.players());
         if (matches.putIfAbsent(match.id, match) != null)
             return null;
-        log.info("match {} created with {} player(s), active={}", match.id, req.players().size(), matches.size());
+        log.info("{}: match {} created with {} player(s), active={}", serverId, match.id, req.players().size(), matches.size());
         return match;
     }
 
@@ -57,7 +91,7 @@ public class MatchManager {
         synchronized (tickNanos) {
             tickNanos[tickCount++ % tickNanos.length] = System.nanoTime() - t0;
         }
-        if (t0 - rateAt >= 1_000_000_000L) { // once a second: messages per second
+        if (t0 - rateAt >= 1_000_000_000L) {
             long in = Traffic.IN.sum(), out = Traffic.OUT.sum();
             double sec = (t0 - rateAt) / 1e9;
             inPerSec = (in - lastIn) / sec;
@@ -93,10 +127,10 @@ public class MatchManager {
             m.tick();
             var result = m.takeResult();
             if (result != null)
-                statsSender.execute(() -> sendResult(result, 0)); // never slow down the game loop
+                background.execute(() -> sendResult(result, 0));
             if (m.isOver()) {
                 matches.remove(m.id);
-                log.info("match {} ended, active={}", m.id, matches.size());
+                log.info("{}: match {} ended, active={}", serverId, m.id, matches.size());
             }
         }
     }
@@ -112,7 +146,7 @@ public class MatchManager {
             }
             long delay = 1L << attempt;
             log.warn("stats unavailable ({}), retry in {}s", e.getMessage(), delay);
-            statsSender.schedule(() -> sendResult(result, attempt + 1), delay, TimeUnit.SECONDS);
+            background.schedule(() -> sendResult(result, attempt + 1), delay, TimeUnit.SECONDS);
         }
     }
 }
