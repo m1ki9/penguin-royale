@@ -22,7 +22,7 @@ final class Bots {
             return;
         int idx = 0;
         for (Player b : players) {
-            if (!b.bot || !b.alive)
+            if (!b.bot || !b.alive || !b.local)
                 continue;
             idx++;
             if ((runTick + idx) % THINK_EVERY != 0)
@@ -72,7 +72,7 @@ final class Bots {
             if (target != null && best > 1) {
                 dx += (target.x - b.x) / best;
                 dy += (target.y - b.y) / best;
-            } else if (dist > 40) { // nobody to push: drift to the centre
+            } else if (dist > 40) {
                 dx += -b.x / dist * 0.6;
                 dy += -b.y / dist * 0.6;
             }

@@ -8,6 +8,9 @@ final class Player {
     double x, y, vx, vy;
     boolean alive = true;
     boolean bot;
+    String home;
+    boolean local;
+    boolean connected;
     String lastHitBy;
     long lastHitTick;
     int pushes, place;

@@ -7,10 +7,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/**
- * Cracks appear on the ice and open into holes after HOLE_WARN_MS. A penguin
- * over a hole falls in.
- */
 final class Holes {
     private record Hole(int id, double x, double y, double r) {
     }
@@ -18,11 +14,15 @@ final class Holes {
     private record Crack(int id, double x, double y, double r, long openAtTick) {
     }
 
-    private final Random rnd = new Random();
+    private final Random rnd;
     private final List<Hole> holes = new ArrayList<>();
     private final List<Crack> cracks = new ArrayList<>();
     private long nextCrackAtMs = Rules.FIRST_HOLE_MS;
     private int seq;
+
+    Holes(long seed) {
+        this.rnd = new Random(seed);
+    }
 
     void update(long tick, double iceRadius) {
         long t = tick * Rules.TICK_MS;
@@ -34,7 +34,6 @@ final class Holes {
                 holes.add(new Hole(c.id(), c.x(), c.y(), c.r()));
             }
         }
-        // holes and cracks that end up at the edge go with the ice when it shrinks
         holes.removeIf(h -> Math.hypot(h.x(), h.y()) > iceRadius - 5);
         cracks.removeIf(c -> Math.hypot(c.x(), c.y()) > iceRadius - 5);
         if (t >= nextCrackAtMs && t < Rules.MATCH_MS) {
@@ -52,8 +51,7 @@ final class Holes {
             if (reach < 10)
                 return;
             double a = rnd.nextDouble() * 2 * Math.PI;
-            double d = Math.sqrt(rnd.nextDouble()) * reach; // sqrt: spread evenly over the area, not bunched in the
-                                                            // middle
+            double d = Math.sqrt(rnd.nextDouble()) * reach;
             double x = Math.cos(a) * d, y = Math.sin(a) * d;
             boolean free = holes.stream().noneMatch(h -> Math.hypot(h.x() - x, h.y() - y) < h.r() + r)
                     && cracks.stream().noneMatch(c -> Math.hypot(c.x() - x, c.y() - y) < c.r() + r);

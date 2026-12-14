@@ -8,7 +8,6 @@ import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
-/** One player's result in one match. */
 @Entity
 @Table(name = "match_players",
         uniqueConstraints = @UniqueConstraint(columnNames = { "match_id", "player_id" }),

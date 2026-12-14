@@ -33,8 +33,9 @@ public class MatchManager {
     private final String lobbyUrl;
     private final String statsUrl;
     private final int capacity;
+    private final Mesh mesh;
 
-    MatchManager(@Value("${game.server-id}") String serverId,
+    MatchManager(Mesh mesh, @Value("${game.server-id}") String serverId,
             @Value("${game.public-http-url}") String publicUrl,
             @Value("${game.capacity}") int capacity,
             @Value("${lobby.url}") String lobbyUrl,
@@ -48,6 +49,7 @@ public class MatchManager {
         this.capacity = capacity;
         this.lobbyUrl = lobbyUrl;
         this.statsUrl = statsUrl;
+        this.mesh = mesh;
         background.scheduleAtFixedRate(this::heartbeat, 0, 1, TimeUnit.SECONDS);
     }
 
@@ -62,9 +64,11 @@ public class MatchManager {
     private void heartbeat() {
         try {
             var stats = stats();
-            rest.post().uri(lobbyUrl + "/internal/register")
+            var res = rest.post().uri(lobbyUrl + "/internal/register")
                     .body(new Api.Heartbeat(serverId, publicUrl, matches.size(), capacity, stats.connections(), stats))
-                    .retrieve().toBodilessEntity();
+                    .retrieve().body(Api.RegisterRes.class);
+            if (res != null)
+                mesh.connect(res.nodes());
         } catch (Exception e) {
             log.debug("lobby unreachable: {}", e.getMessage());
         }
@@ -73,7 +77,7 @@ public class MatchManager {
     synchronized Match create(Api.CreateMatchReq req) {
         if (isFull())
             return null;
-        var match = new Match(req.matchId(), req.players());
+        var match = new Match(req, serverId, mesh);
         if (matches.putIfAbsent(match.id, match) != null)
             return null;
         log.info("{}: match {} created with {} player(s), active={}", serverId, match.id, req.players().size(), matches.size());
@@ -115,7 +119,7 @@ public class MatchManager {
         var views = matches.values().stream().map(Match::view).toList();
         int connections = matches.values().stream().mapToInt(Match::connections).sum();
         return new Api.ServerStats((System.currentTimeMillis() - startedAt) / 1000, round(avg / 1e6), round(max / 1e6),
-                connections, round(inPerSec), round(outPerSec), views);
+                connections, round(inPerSec), round(outPerSec), mesh.peers(), views);
     }
 
     private static double round(double v) {

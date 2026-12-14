@@ -44,7 +44,6 @@ public class StatsController {
             int place, int pushes, long survivedMs) {
     }
 
-    /** Called by the game server. Idempotent: 201 the first time, 200 if this matchId is already saved. */
     @PostMapping("/internal/results")
     @Transactional
     public ResponseEntity<Void> results(@RequestBody Api.ResultReq req) {
@@ -56,14 +55,13 @@ public class StatsController {
                 Instant.ofEpochMilli(req.endedAt()), req.winnerId()));
         for (Msg.RankEntry r : req.ranking()) {
             var p = players.findById(r.playerId()).orElseGet(() -> new Player(r.playerId(), r.name()));
-            p.name = r.name(); // the latest name counts
+            p.name = r.name();
             players.save(p);
             matchPlayers.save(new MatchPlayer(req.matchId(), r.playerId(), r.place(), r.pushes(), r.survivedMs()));
         }
         return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 
-    /** One player's totals; 404 if they have no saved matches yet. */
     @GetMapping("/api/players/{id}")
     public PlayerSummary player(@PathVariable String id) {
         var mine = matchPlayers.findByPlayerId(id);
@@ -78,7 +76,6 @@ public class StatsController {
         return new PlayerSummary(id, player.name, mine.size(), wins, pushes, Math.round(avgPlace * 10) / 10.0, best, longest);
     }
 
-    /** One player's latest matches, newest first. */
     @GetMapping("/api/players/{id}/matches")
     public List<MatchSummary> playerMatches(@PathVariable String id, @RequestParam(defaultValue = "10") int limit) {
         var mine = matchPlayers.findByPlayerId(id);

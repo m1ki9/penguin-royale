@@ -19,7 +19,8 @@ public class MatchController {
     @PostMapping("/internal/matches")
     ResponseEntity<Api.CreateMatchRes> create(@RequestBody Api.CreateMatchReq req) {
         if (req.matchId() == null || req.players() == null || req.players().isEmpty()
-                || req.players().size() > Rules.MAX_PLAYERS)
+                || req.players().size() > Rules.MAX_PLAYERS || req.nodes() == null
+                || !req.nodes().contains(manager.serverId()))
             return ResponseEntity.badRequest().build();
         if (manager.isFull())
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();

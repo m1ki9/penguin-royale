@@ -13,7 +13,6 @@ import org.springframework.web.client.RestClientResponseException;
 
 import java.net.URI;
 
-/** Read-only pass-through to stats, so the page loads the leaderboard from its own address. */
 @RestController
 public class StatsProxy {
     private final RestClient rest;
@@ -34,9 +33,9 @@ public class StatsProxy {
             byte[] body = rest.get().uri(URI.create(statsUrl + req.getRequestURI() + (query == null ? "" : "?" + query)))
                     .retrieve().body(byte[].class);
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
-        } catch (RestClientResponseException e) { // stats answered with an error (e.g. 404 for a new player): pass it on
+        } catch (RestClientResponseException e) {
             return ResponseEntity.status(e.getStatusCode()).build();
-        } catch (Exception e) { // stats is not reachable
+        } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
     }

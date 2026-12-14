@@ -14,12 +14,10 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** WebSocket /ws/lobby: JOIN_QUEUE / LEAVE_QUEUE. */
 @Component
 public class LobbyHandler extends TextWebSocketHandler {
     private static final int MIN_NAME = 3;
     private static final int MAX_NAME = 16;
-    /** The browser's own id (kept in localStorage), so the same player adds up on the leaderboard. */
     private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9_-]{8,40}");
 
     private final Matchmaker matchmaker;
@@ -59,14 +57,14 @@ public class LobbyHandler extends TextWebSocketHandler {
         }
         String playerId = req.clientId() != null && CLIENT_ID.matcher(req.clientId()).matches()
                 ? req.clientId() : UUID.randomUUID().toString();
-        matchmaker.leave(session.getId()); // one place in the queue per connection
+        matchmaker.leave(session.getId());
         var waiting = new Matchmaker.Waiting(playerId, name, session, System.currentTimeMillis());
         if (!req.solo() && !matchmaker.join(waiting)) {
             Matchmaker.send(session, MessageType.ERROR, new Msg.Error("ALREADY_QUEUED", "You are already in the queue in another tab"));
             return;
         }
         Matchmaker.send(session, MessageType.QUEUE_JOINED, new Msg.QueueJoined(playerId));
-        if (req.solo()) // practice: skip the queue, play right away against bots
+        if (req.solo())
             matchmaker.createMatch(List.of(waiting));
     }
 

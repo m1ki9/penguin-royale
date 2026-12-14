@@ -1,27 +1,4 @@
 #!/usr/bin/env python3
-"""
-generate_tiles.py (v2)  -  Penguin Floe map tileset generator (Pillow only)
-
-Outputs (default dir: client/assets):
-    tiles.png          tile sheet, 32x32 cells, 16 columns
-    tiles.json         Phaser-style atlas + "animations" + "autotile" info
-    tiles_preview.png  labelled preview of every tile
-    tiles_demo.png     a big sample map composed from the tiles (sanity check only)
-
-AUTOTILING (curved floe edges)
-    For every ice cell compute a bit mask of its neighbours:
-        N=1  E=2  S=4  W=8   NE=16  SE=32  SW=64  NW=128
-    A diagonal bit only counts when BOTH of its adjacent side bits are set, otherwise clear it
-    (that leaves exactly 47 distinct masks). Then, for that mask, use these three tiles:
-        foam_<mask>   drawn first, over the water      (foam ring just outside the ice)
-        side_<mask>   drawn second, shifted DOWN by SIDE_OFFSET px  (the cliff / ice thickness)
-        ice_<mask>    drawn last, at the cell position  (top surface, rounded corners, outline)
-    Interior cells (mask 255) can pick randomly between ice_255, ice_255_b, ice_255_c.
-
-OTHER TILES
-    crack_1..3 (overlay on ice), hole_1..4 (overlay, centred), water_0..5 (animated),
-    fall_0..6 (falling tile, over water), decals + props for the floe, chunk_* floating ice.
-"""
 import argparse
 import json
 import math
@@ -32,19 +9,16 @@ from PIL import Image, ImageDraw, ImageFont
 
 T = 32
 COLS = 16
-SIDE_OFFSET = 10      # px the cliff layer is shifted down
-M = 4                 # margin: floe boundary sits ~4px inside the cell (room for foam)
-R_OUT = 12            # outer corner radius
-R_IN = 5              # inner corner notch radius
+SIDE_OFFSET = 10
+M = 4
+R_OUT = 12
+R_IN = 5
 
 N_, E_, S_, W_, NE_, SE_, SW_, NW_ = 1, 2, 4, 8, 16, 32, 64, 128
-
 
 def C(r, g, b, a=255):
     return (r, g, b, a)
 
-
-# ---- palette -------------------------------------------------------------
 ICE        = C(220, 242, 253)
 ICE_LIGHT  = C(242, 252, 255)
 ICE_MID    = C(200, 228, 247)
@@ -75,21 +49,17 @@ DROP       = C(215, 240, 255)
 SNOW       = C(250, 253, 255)
 SNOW_LO    = C(208, 228, 246)
 
-
 def blank():
     im = Image.new("RGBA", (T, T), (0, 0, 0, 0))
     return im, im.load()
-
 
 def setp(px, x, y, c):
     x, y = int(x), int(y)
     if 0 <= x < T and 0 <= y < T:
         px[x, y] = c
 
-
 def inside(x, y, cx, cy, rx, ry):
     return ((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2 <= 1.0
-
 
 def ell(px, cx, cy, rx, ry, col, hi=None, lo=None, clip=None):
     for y in range(max(0, int(cy - ry - 2)), min(T, int(cy + ry + 3))):
@@ -105,10 +75,8 @@ def ell(px, cx, cy, rx, ry, col, hi=None, lo=None, clip=None):
                 c = lo[0]
             px[x, y] = c
 
-
 def hsh(x, y, salt=0):
     return ((x * 73856093) ^ (y * 19349663) ^ (salt * 83492791)) % 100
-
 
 def outline_img(img, col=OUTLINE):
     src = img.load()
@@ -123,7 +91,6 @@ def outline_img(img, col=OUTLINE):
                         break
     return out
 
-
 def tint(img, target, amount):
     img = img.copy()
     p = img.load()
@@ -135,18 +102,11 @@ def tint(img, target, amount):
                            int(b + (target[2] - b) * amount), a)
     return img
 
-
-# ============================================================================
-# FLOE SHAPE (shared by ice / side / foam tiles)
-# ============================================================================
 def wob(i, phase):
     v = math.sin(2 * math.pi * 2 * i / T + phase) + .6 * math.sin(2 * math.pi * 5 * i / T + phase * 1.7)
     return max(-1, min(1, round(v)))
 
-
 def shape(x, y, mask):
-    """True if pixel (x, y) of a cell with this neighbour mask is solid ice.
-    Works for x,y in [-1, 32] (outside the cell it answers from the neighbour bits)."""
     n, e, s, w = (bool(mask & b) for b in (N_, E_, S_, W_))
     ne, se, sw, nw = (bool(mask & b) for b in (NE_, SE_, SW_, NW_))
     if x < 0 or x > T - 1 or y < 0 or y > T - 1:
@@ -158,7 +118,6 @@ def shape(x, y, mask):
             return w if xs < 0 else e
         return {(-1, -1): nw, (1, -1): ne, (1, 1): se, (-1, 1): sw}[(xs, ys)]
     fx, fy = x + .5, y + .5
-    # outer rounded corners
     z = M + R_OUT
     if not n and not w and fx < z and fy < z:
         return math.hypot(fx - z, fy - z) <= R_OUT
@@ -168,7 +127,6 @@ def shape(x, y, mask):
         return math.hypot(fx - (T - z), fy - (T - z)) <= R_OUT
     if not s and not w and fx < z and fy > T - z:
         return math.hypot(fx - z, fy - (T - z)) <= R_OUT
-    # straight wobbly edges
     if not n and y < M + wob(x, 0.0):
         return False
     if not s and y >= T - M - wob(x, 3.1):
@@ -177,7 +135,6 @@ def shape(x, y, mask):
         return False
     if not e and x >= T - M - wob(y, 1.7):
         return False
-    # inner (concave) corners
     if n and w and not nw and math.hypot(fx, fy) < R_IN:
         return False
     if n and e and not ne and math.hypot(T - fx, fy) < R_IN:
@@ -187,7 +144,6 @@ def shape(x, y, mask):
     if s and w and not sw and math.hypot(fx, T - fy) < R_IN:
         return False
     return True
-
 
 def all_masks():
     out = []
@@ -206,15 +162,12 @@ def all_masks():
             out.append(m)
     return out
 
-
 def dist_to_water(x, y, mask, maxd=3):
-    """smallest k<=maxd such that a 4-neighbour at distance k is not ice (else maxd+1)."""
     for k in range(1, maxd + 1):
         for dx, dy in ((k, 0), (-k, 0), (0, k), (0, -k)):
             if not shape(x + dx, y + dy, mask):
                 return k
     return maxd + 1
-
 
 def dist_to_ice(x, y, mask, maxd=3):
     for k in range(1, maxd + 1):
@@ -224,10 +177,6 @@ def dist_to_ice(x, y, mask, maxd=3):
                     return k
     return maxd + 1
 
-
-# ============================================================================
-# ICE TOP
-# ============================================================================
 def ice_texture(variant):
     rng = random.Random(1000 + variant)
     px_ = [[ICE] * T for _ in range(T)]
@@ -248,9 +197,7 @@ def ice_texture(variant):
             px_[y + dy][x + dx] = ICE_LIGHT
     return px_
 
-
 TEX = [ice_texture(v) for v in range(3)]
-
 
 def ice_autotile(mask, variant=0):
     im, px = blank()
@@ -270,9 +217,7 @@ def ice_autotile(mask, variant=0):
                 px[x, y] = tex[y][x]
     return im
 
-
 def side_autotile(mask):
-    """Flat cliff silhouette. Engine draws it shifted DOWN by SIDE_OFFSET; ice goes on top."""
     im, px = blank()
     for y in range(T):
         for x in range(T):
@@ -281,7 +226,7 @@ def side_autotile(mask):
             if dist_to_water(x, y, mask, 1) == 1:
                 px[x, y] = OUTLINE
                 continue
-            b = 0                                   # rows above the column's bottom boundary
+            b = 0
             while b < 12 and shape(x, y + b + 1, mask):
                 b += 1
             if b <= 2:
@@ -291,10 +236,9 @@ def side_autotile(mask):
             else:
                 c = CLIFF_TOP
             if 3 <= b <= 6 and hsh(x, 0, 7) < 22:
-                c = CLIFF_TOP                      # icicle streaks
+                c = CLIFF_TOP
             px[x, y] = c
     return im
-
 
 def foam_autotile(mask):
     im, px = blank()
@@ -312,10 +256,6 @@ def foam_autotile(mask):
                 px[x, y] = FOAM_DIM
     return im
 
-
-# ============================================================================
-# CRACKS  (inset overlays; never reach the cell border / rounded corners)
-# ============================================================================
 def crack_paths():
     rng = random.Random(77)
 
@@ -339,7 +279,6 @@ def crack_paths():
     E = walk(A[int(len(A) * .3)], (9, 25), 40, .45)
     return A, B, Cc, D, E
 
-
 def draw_path(px, pts, upto=1.0, wide=False):
     n = max(1, int(len(pts) * upto))
     seen = []
@@ -353,7 +292,6 @@ def draw_path(px, pts, upto=1.0, wide=False):
         setp(px, x, y, CRACK_DARK if wide else CRACK)
         if wide:
             setp(px, x, y + 1, CRACK_GAP)
-
 
 def crack_overlay(stage):
     im, px = blank()
@@ -373,10 +311,6 @@ def crack_overlay(stage):
                     px[sx + dx, sy + dy] = C(172, 208, 236, 200)
     return im
 
-
-# ============================================================================
-# HOLES
-# ============================================================================
 def hole_tile(R, seed):
     rng = random.Random(seed)
     ph1, ph2 = rng.uniform(0, 6.28), rng.uniform(0, 6.28)
@@ -406,19 +340,13 @@ def hole_tile(R, seed):
         setp(px, cx - R * .3, cy + R * .35, C(100, 170, 228))
     return im
 
-
-# ============================================================================
-# WATER  (seamless in space and time, ordered dither between bands)
-# ============================================================================
 BAYER = ((0, 2), (3, 1))
-
 
 def water_tile(t, n=6):
     im, px = blank()
     tt = 2 * math.pi * t / n
     for y in range(T):
         for x in range(T):
-            # one slow swell per tile (32px wavelength), gently bent by a second wave
             a = math.sin(2 * math.pi * y / T - tt + .55 * math.sin(2 * math.pi * x / T + tt))
             b = math.sin(2 * math.pi * (x - y) / T + tt) * .5 + math.sin(4 * math.pi * x / T - 2 * tt) * .25
             v = .75 * a + .25 * b + (BAYER[y & 1][x & 1] - 1.5) * .09
@@ -431,7 +359,6 @@ def water_tile(t, n=6):
             else:
                 c = W_BASE
             px[x, y] = c
-    # a few foam-white glints that drift with time (loop-safe: fixed positions per frame set)
     rng = random.Random(4242)
     for k in range(3):
         gx, gy = rng.randrange(T), rng.randrange(T)
@@ -440,16 +367,11 @@ def water_tile(t, n=6):
             px[(gx + 1) % T, gy] = W_GLINT
     return im
 
-
-# ============================================================================
-# FALLING ICE
-# ============================================================================
 def ring(px, cx, cy, rx, ry, col):
     for y in range(T):
         for x in range(T):
             if inside(x, y, cx, cy, rx, ry) and not inside(x, y, cx, cy, rx - 1.1, ry - .8):
                 setp(px, x, y, col)
-
 
 def fall_frames():
     base = ice_autotile(0, 0)
@@ -483,10 +405,6 @@ def fall_frames():
         frames.append(Image.alpha_composite(fr, layer))
     return frames
 
-
-# ============================================================================
-# DECALS & PROPS (on the floe)  +  floating chunks (in the water)
-# ============================================================================
 def snow_patch(var):
     rng = random.Random(300 + var)
     ph1, ph2 = rng.uniform(0, 6.28), rng.uniform(0, 6.28)
@@ -503,7 +421,6 @@ def snow_patch(var):
                 if hsh(x, y, var + 5) < 55:
                     px[x, y] = ICE_LIGHT
     return im
-
 
 def ice_patch(var):
     rng = random.Random(500 + var)
@@ -523,7 +440,6 @@ def ice_patch(var):
                     px[x, y] = C(176, 212, 240, 90)
     return im
 
-
 def frost(var):
     im, px = blank()
     ell(px, 16, 16, 12, 9, C(150, 205, 240, 55))
@@ -532,7 +448,6 @@ def frost(var):
         for k in range(ln):
             setp(px, x0 + k, y0 - k, C(255, 255, 255, 190 - i * 30))
     return im
-
 
 def snow_mound(var):
     im, px = blank()
@@ -548,7 +463,6 @@ def snow_mound(var):
     im.alpha_composite(mound)
     setp(im.load(), 14, 17, WHITE)
     return im
-
 
 def crystal(var):
     im = Image.new("RGBA", (T, T), (0, 0, 0, 0))
@@ -572,7 +486,6 @@ def crystal(var):
     out.alpha_composite(im)
     return out
 
-
 def fishbone():
     im = Image.new("RGBA", (T, T), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
@@ -590,7 +503,6 @@ def fishbone():
     sh.alpha_composite(im)
     return sh
 
-
 def frozen_fish():
     im, px = blank()
     ell(px, 15, 16, 8, 4.2, C(118, 168, 214, 175))
@@ -599,7 +511,6 @@ def frozen_fish():
     ell(px, 14, 14.5, 5, 1, C(190, 225, 248, 150))
     setp(px, 10, 15, C(30, 60, 110, 200))
     return im
-
 
 def chunk(kind, i):
     bob = (0, -1, 0, 1)[i]
@@ -621,10 +532,6 @@ def chunk(kind, i):
     ring(im.load(), 16, 24, 11 + i * 1.2, 3 + i * .4, C(215, 240, 255, 200 - i * 45))
     return im
 
-
-# ============================================================================
-# BUILD / WRITE
-# ============================================================================
 def build():
     tiles = {}
     masks = all_masks()
@@ -665,7 +572,6 @@ def build():
     }
     return tiles, anims, masks
 
-
 def write(tiles, anims, masks, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     names = list(tiles)
@@ -701,10 +607,6 @@ def write(tiles, anims, masks, out_dir):
     pv.convert("RGB").save(os.path.join(out_dir, "tiles_preview.png"))
     return sheet.size
 
-
-# ============================================================================
-# DEMO MAP
-# ============================================================================
 def canon(ice, x, y):
     b = lambda dx, dy: ice(x + dx, y + dy)
     m = 0
@@ -717,7 +619,6 @@ def canon(ice, x, y):
     if b(-1, 1) and m & S_ and m & W_: m |= SW_
     if b(-1, -1) and m & N_ and m & W_: m |= NW_
     return m
-
 
 def demo(tiles, out_dir, W=34, H=22):
     rng = random.Random(11)
@@ -733,7 +634,6 @@ def demo(tiles, out_dir, W=34, H=22):
         return math.hypot(dx, dy) < r
 
     grid = [[solid(x, y) for x in range(W)] for y in range(H)]
-    # remove 1-tile spikes / holes in the silhouette so autotiling stays valid
     for _ in range(2):
         for y in range(H):
             for x in range(W):
@@ -747,7 +647,6 @@ def demo(tiles, out_dir, W=34, H=22):
     for y in range(H):
         for x in range(W):
             img.alpha_composite(tiles["water_0"], (x * T, y * T))
-    # a few floating chunks in the sea
     chunks = [(1, 2, "a", 0), (31, 1, "b", 2), (2, 18, "b", 1), (32, 19, "a", 3), (16, 0, "a", 1), (28, 20, "b", 0), (5, 9, "a", 2)]
     for (x, y, k, f) in chunks:
         if not ice(x, y):
@@ -792,10 +691,8 @@ def demo(tiles, out_dir, W=34, H=22):
     img.alpha_composite(tiles["fall_3"], (fx * T, fy * T))
     img.convert("RGB").save(os.path.join(out_dir, "tiles_demo.png"))
 
-
 def solid2(grid, x, y, W, H):
     return 0 <= x < W and 0 <= y < H and grid[y][x]
-
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

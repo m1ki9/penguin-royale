@@ -23,7 +23,7 @@ public class GameHandler extends TextWebSocketHandler {
 
     private final MatchManager manager;
     private final String secret;
-    private final Map<String, Conn> conns = new ConcurrentHashMap<>(); // by session id
+    private final Map<String, Conn> conns = new ConcurrentHashMap<>();
 
     GameHandler(MatchManager manager, @Value("${game.secret}") String secret) {
         this.manager = manager;
@@ -86,7 +86,6 @@ public class GameHandler extends TextWebSocketHandler {
                     session.sendMessage(new TextMessage(Json.pack(MessageType.ERROR, new Msg.Error(code, message))));
             }
         } catch (IOException ignored) {
-            // the client is gone
         }
     }
 }

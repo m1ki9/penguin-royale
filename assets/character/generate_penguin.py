@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""
-generate_penguin.py  -  Penguin Floe: single-colour penguin sprite generator (Pillow only)
-
-Outputs (default dir: client/assets):
-    penguin.png          sprite sheet, 32x32 cells, 8 columns
-    penguin.json         Phaser-style atlas (frames + "animations" block)
-    penguin_preview.png  4x labelled preview (for eyeballing, not used by the game)
-
-Animations (every one has its own real frames for down / up / left / right,
-left is drawn explicitly into the sheet - not left to the engine to mirror):
-    idle                       (facing down only)
-    walk_{down,up,left,right}  6 frames
-    slide_{...}                3 frames  (belly slide)
-    push_{...}                 4 frames  (butt / bump / dash)
-    hurt_{...}                 2 frames
-    drown                      8 frames  (no direction)
-
-Usage:  python tools/generate_penguin.py [--out client/assets]
-"""
 import argparse
 import json
 import math
@@ -29,9 +10,6 @@ CELL = 32
 COLS = 8
 DIRS = ["down", "up", "left", "right"]
 
-# ----------------------------------------------------------------------------
-# Palette (ONE colour variant)
-# ----------------------------------------------------------------------------
 def C(r, g, b, a=255):
     return (r, g, b, a)
 
@@ -58,21 +36,14 @@ DROP      = C(215, 240, 255, 255)
 STAR      = C(255, 244, 150, 255)
 WHITE     = C(255, 255, 255, 255)
 
-
-# ----------------------------------------------------------------------------
-# Pixel helpers
-# ----------------------------------------------------------------------------
 def new():
     img = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
     return img, img.load()
 
-
 def inside(x, y, cx, cy, rx, ry):
     return ((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2 <= 1.0
 
-
 def ell(px, cx, cy, rx, ry, col, clip=None, hi=None, lo=None):
-    """Filled, non-antialiased ellipse. hi/lo = (colour, shift) rim shading."""
     for y in range(max(0, int(cy - ry - 2)), min(CELL, int(cy + ry + 3))):
         for x in range(max(0, int(cx - rx - 2)), min(CELL, int(cx + rx + 3))):
             if not inside(x, y, cx, cy, rx, ry):
@@ -86,12 +57,10 @@ def ell(px, cx, cy, rx, ry, col, clip=None, hi=None, lo=None):
                 c = lo[0]
             px[x, y] = c
 
-
 def setp(px, x, y, c):
     x, y = int(x), int(y)
     if 0 <= x < CELL and 0 <= y < CELL:
         px[x, y] = c
-
 
 def add_outline(img):
     src = img.load()
@@ -106,12 +75,10 @@ def add_outline(img):
                         break
     return out
 
-
 def shadow_layer(cx=16, cy=28.2, rx=9.0, ry=2.3):
     img, px = new()
     ell(px, cx, cy, rx, ry, SHADOW)
     return img
-
 
 def tint_white(img, amount, target=(255, 120, 120)):
     img = img.copy()
@@ -124,9 +91,7 @@ def tint_white(img, amount, target=(255, 120, 120)):
                            int(b + (target[2] - b) * amount), a)
     return img
 
-
 def finish(sprite, shadow=(16, 28.2, 9.0, 2.3), tint=0.0, overlay=None):
-    """outline + ground shadow + optional white flash + post overlay (no outline)."""
     if tint:
         sprite = tint_white(sprite, tint)
     sp = add_outline(sprite)
@@ -138,23 +103,18 @@ def finish(sprite, shadow=(16, 28.2, 9.0, 2.3), tint=0.0, overlay=None):
         out = Image.alpha_composite(out, layer)
     return out
 
-
 def star(px, x, y):
     for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
         setp(px, x + dx, y + dy, WHITE if (dx or dy) else STAR)
     for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2)):
         setp(px, x + dx, y + dy, STAR)
 
-
-# ----------------------------------------------------------------------------
-# Face parts
-# ----------------------------------------------------------------------------
 def draw_eye(px, ex, ey, kind, look=0, chev=0):
     if kind == "blink" or (kind == "closed" and chev == 0):
         x0 = int(round(ex - 1.5)); y0 = int(ey + .5)
         for i in range(3):
             setp(px, x0 + i, y0, PUPIL)
-    elif kind == "closed":                      # >  <  chevrons
+    elif kind == "closed":
         ix, iy = int(ex), int(round(ey))
         s = -1 if chev < 0 else 1
         setp(px, ix - 1 if s < 0 else ix + 1, iy - 1, PUPIL)
@@ -167,7 +127,6 @@ def draw_eye(px, ex, ey, kind, look=0, chev=0):
         ell(px, ex, ey, 1.7, 2.2, EYE)
         ell(px, ex + look * .6, ey + .4, 1.05, 1.5, PUPIL)
 
-
 def draw_beak_front(px, cx, y, open_=False):
     if open_:
         ell(px, cx, y - .6, 2.6, 1.2, BEAK)
@@ -175,7 +134,6 @@ def draw_beak_front(px, cx, y, open_=False):
         ell(px, cx, y + 1.3, 2.2, .9, BEAK_LO)
     else:
         ell(px, cx, y, 2.6, 1.5, BEAK, lo=(BEAK_LO, 1))
-
 
 def draw_beak_side(px, x, y, open_=False):
     if open_:
@@ -185,10 +143,6 @@ def draw_beak_side(px, x, y, open_=False):
     else:
         ell(px, x, y, 3.0, 1.6, BEAK, lo=(BEAK_LO, 1))
 
-
-# ----------------------------------------------------------------------------
-# Poses  (parameter dict -> raw sprite without outline)
-# ----------------------------------------------------------------------------
 def P(**k):
     d = dict(dx=0, dy=0, sq=1.0, fl=(0, 0), fl_l=None, fl_r=None, lift_l=0, lift_r=0,
              ft_dy=0, ft_dx=0, fa=0, fb=0, lift_a=0, lift_b=0, sw=0, eyes="open",
@@ -196,19 +150,16 @@ def P(**k):
     d.update(k)
     return d
 
-
 def geom(p, rx0=9.0, ry0=10.0):
     ry = ry0 * p["sq"]
     rx = rx0 / math.sqrt(p["sq"])
-    cy = 25 + p["dy"] - ry                      # bottom anchored
+    cy = 25 + p["dy"] - ry
     return rx, ry, cy
-
 
 def draw_flippers_front(px, cx, cy, p):
     for s in (-1, 1):
         f = p["fl_l"] if s < 0 and p["fl_l"] else p["fl_r"] if s > 0 and p["fl_r"] else p["fl"]
         ell(px, cx + s * (9.3 + f[0]), cy + 3.2 + f[1], 2.3, 4.5, FLIPPER, hi=(FLIPPER_HI, 1))
-
 
 def pose_front(p):
     img, px = new()
@@ -229,7 +180,6 @@ def pose_front(p):
     draw_flippers_front(px, cx, cy, p)
     return img
 
-
 def pose_back(p):
     img, px = new()
     rx, ry, cy = geom(p)
@@ -237,23 +187,20 @@ def pose_back(p):
     for s in (-1, 1):
         lift = p["lift_l"] if s < 0 else p["lift_r"]
         ell(px, 16 + s * 4 + p["ft_dx"], 26.8 - lift + p["ft_dy"], 3.0, 1.7, FOOT, lo=(FOOT_LO, 1))
-    ell(px, cx, cy + ry - .6, 2.6, 2.0, BODY_LO)                       # tail
+    ell(px, cx, cy + ry - .6, 2.6, 2.0, BODY_LO)
     ell(px, cx, cy, rx, ry, BODY, hi=(BODY_HI, 1.5), lo=(BODY_LO, 1.5))
-    ell(px, cx - 2.5, cy - ry * .45, 2.4, 1.4, BODY_HI)                # head sheen
-    ell(px, cx, cy + ry * .35, rx * .55, ry * .45, BODY_LO)            # darker back patch
+    ell(px, cx - 2.5, cy - ry * .45, 2.4, 1.4, BODY_HI)
+    ell(px, cx, cy + ry * .35, rx * .55, ry * .45, BODY_LO)
     draw_flippers_front(px, cx, cy, p)
     return img
 
-
 def pose_side(p):
-    """Facing RIGHT. Left is the mirrored result."""
     img, px = new()
     rx, ry, cy = geom(p, rx0=8.6)
     bcx = 16 + p["dx"]
-    # feet (far foot darker)
     ell(px, 18.8 + p["fb"], 26.8 - p["lift_b"] + p["ft_dy"], 3.2, 1.7, FOOT_LO)
     ell(px, 13.8 + p["fa"], 26.8 - p["lift_a"] + p["ft_dy"], 3.2, 1.7, FOOT, lo=(FOOT_LO, 1))
-    ell(px, bcx - rx + .6, cy + ry - 3.2, 3.2, 2.0, BODY_LO)           # tail
+    ell(px, bcx - rx + .6, cy + ry - 3.2, 3.2, 2.0, BODY_LO)
     ell(px, bcx, cy, rx, ry, BODY, hi=(BODY_HI, 1.5), lo=(BODY_LO, 1.5))
     body_clip = lambda x, y: inside(x, y, bcx, cy, rx, ry)
     ell(px, bcx + 3.7, cy + ry * .44, 5.4, ry * .6, BELLY, clip=body_clip, lo=(BELLY_LO, 1.5))
@@ -261,13 +208,11 @@ def pose_side(p):
     draw_eye(px, ex, ey, p["eyes"], p["look"] + 1, chev=0 if p["eyes"] != "closed" else 1)
     ell(px, bcx + 4.2, cy - .1, 1.3, .8, BLUSH)
     draw_beak_side(px, bcx + rx + 1.5, cy - .2, p["beak_open"])
-    sw = p["sw"]                                                       # +ve = flipper back
+    sw = p["sw"]
     ell(px, bcx - 1.2 - sw * 2.4, cy + 3.4 - abs(sw) * .6 - (1.5 if sw < -1 else 0),
         2.2, 4.6, FLIPPER, hi=(FLIPPER_HI, 1))
     return img
 
-
-# ---- belly slide poses ------------------------------------------------------
 def slide_down(t):
     wob = (-1, 0, 1)[t]
     img, px = new()
@@ -280,7 +225,7 @@ def slide_down(t):
     draw_eye(px, 12.5, 19.6, "open", 0)
     draw_eye(px, 19.5, 19.6, "open", 0)
     draw_beak_front(px, 16, 24.0)
-    for s in (-1, 1):                                             # flippers splayed on the ice
+    for s in (-1, 1):
         ell(px, 16 + s * 9.8, 17.6 + (wob if s < 0 else -wob), 2.6, 3.4, FLIPPER, hi=(FLIPPER_HI, 1))
     ys = ((0, 1, 0), (2, 0, 1), (1, 2, 2))[t]
 
@@ -289,7 +234,6 @@ def slide_down(t):
             for i in range(3):
                 setp(lp, x, y0 + i, LINE)
     return finish(img, shadow=(16, 27.6, 10.0, 2.3), overlay=ov)
-
 
 def slide_up(t):
     wob = (-1, 0, 1)[t]
@@ -313,16 +257,15 @@ def slide_up(t):
                 setp(lp, x, y0 + i, LINE)
     return finish(img, shadow=(16, 28.6, 10.5, 2.2), overlay=ov)
 
-
 def slide_right(t):
     wob = (-1, 0, 1)[t]
     img, px = new()
-    ell(px, 4.6, 17.2, 1.7, 2.5, FOOT, lo=(FOOT_LO, 1))                # feet at the back
-    ell(px, 6.3, 22.0, 2.3, 1.5, BODY_LO)                              # tail
+    ell(px, 4.6, 17.2, 1.7, 2.5, FOOT, lo=(FOOT_LO, 1))
+    ell(px, 6.3, 22.0, 2.3, 1.5, BODY_LO)
     ell(px, 14.6, 19.6, 9.2, 6.2, BODY, hi=(BODY_HI, 1.5), lo=(BODY_LO, 1.5))
     bc = lambda x, y: inside(x, y, 14.6, 19.6, 9.2, 6.2)
     ell(px, 15.6, 23.4, 7.6, 3.0, BELLY, clip=bc, lo=(BELLY_LO, 1.2))
-    ell(px, 12.0, 20.4 + wob, 5.2, 1.9, FLIPPER, hi=(FLIPPER_HI, 1))   # trailing flipper
+    ell(px, 12.0, 20.4 + wob, 5.2, 1.9, FLIPPER, hi=(FLIPPER_HI, 1))
     ell(px, 22.6, 16.6, 5.2, 5.2, BODY, hi=(BODY_HI, 1.5), lo=(BODY_LO, 1.5))
     draw_eye(px, 24.6, 15.2, "open", 1)
     draw_beak_side(px, 28.0, 18.0)
@@ -335,27 +278,20 @@ def slide_right(t):
                 setp(lp, x0 + k, y, LINE)
     return finish(img, shadow=(15, 27.4, 11.5, 2.3), overlay=ov)
 
-
-# ----------------------------------------------------------------------------
-# Animation builders  (each returns a list of 32x32 RGBA frames)
-# ----------------------------------------------------------------------------
 def mirror(frames):
     return [ImageOps.mirror(f) for f in frames]
-
 
 def idle_frames():
     base = dict(fl=(0, 0))
     f = []
-    f.append(finish(pose_front(P(**base))))                                    # 0 normal
-    f.append(finish(pose_front(P(sq=1.04, fl=(.3, -.5))), shadow=(16, 28.2, 8.8, 2.3)))  # 1 breathe
-    f.append(finish(pose_front(P(eyes="blink"))))                              # 2 blink
-    f.append(finish(pose_front(P(look=-1))))                                   # 3 look left
-    f.append(finish(pose_front(P(look=1))))                                    # 4 look right
+    f.append(finish(pose_front(P(**base))))
+    f.append(finish(pose_front(P(sq=1.04, fl=(.3, -.5))), shadow=(16, 28.2, 8.8, 2.3)))
+    f.append(finish(pose_front(P(eyes="blink"))))
+    f.append(finish(pose_front(P(look=-1))))
+    f.append(finish(pose_front(P(look=1))))
     return f
 
-
 IDLE_SEQ = [0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 3, 3, 0, 0, 4, 4, 0, 0, 1, 1, 2, 0]
-
 
 def walk_frames(direction, n=6):
     frames = []
@@ -375,20 +311,17 @@ def walk_frames(direction, n=6):
         frames.append(finish(sprite, shadow=shadow))
     return frames if direction != "left" else mirror(frames)
 
-
 def slide_frames(direction):
     fn = {"down": slide_down, "up": slide_up, "right": slide_right, "left": slide_right}[direction]
     frames = [fn(t) for t in range(3)]
     return mirror(frames) if direction == "left" else frames
 
-
 PUSH_SEQ = [
-    dict(lean=-1, sq=1.00, eyes="open", fl=(-.6, 1.8), sw=1.3, beak=False),   # wind-up
-    dict(lean=1,  sq=1.00, eyes="wide", fl=(1.4, -2.6), sw=-.8, beak=False),  # lunge
-    dict(lean=2,  sq=0.92, eyes="closed", fl=(2.0, -3.8), sw=-1.7, beak=True),  # impact
-    dict(lean=1,  sq=1.00, eyes="open", fl=(1.0, -1.4), sw=-.4, beak=False),  # recover
+    dict(lean=-1, sq=1.00, eyes="open", fl=(-.6, 1.8), sw=1.3, beak=False),
+    dict(lean=1,  sq=1.00, eyes="wide", fl=(1.4, -2.6), sw=-.8, beak=False),
+    dict(lean=2,  sq=0.92, eyes="closed", fl=(2.0, -3.8), sw=-1.7, beak=True),
+    dict(lean=1,  sq=1.00, eyes="open", fl=(1.0, -1.4), sw=-.4, beak=False),
 ]
-
 
 def push_frames(direction):
     frames = []
@@ -407,7 +340,6 @@ def push_frames(direction):
         frames.append(finish(sp, overlay=ov))
     return mirror(frames) if direction == "left" else frames
 
-
 def hurt_frames(direction):
     frames = []
     for i in range(2):
@@ -422,17 +354,14 @@ def hurt_frames(direction):
         frames.append(finish(sp, tint=0.55 if i == 0 else 0.0))
     return mirror(frames) if direction == "left" else frames
 
-
 def ring(px, cx, cy, rx, ry, col):
     for y in range(CELL):
         for x in range(CELL):
             if inside(x, y, cx, cy, rx, ry) and not inside(x, y, cx, cy, rx - 1.1, ry - .7):
                 setp(px, x, y, col)
 
-
 def drown_frames():
     base = add_outline(pose_front(P(eyes="wide", beak_open=True, fl=(2.2, -7.0), sq=1.02)))
-    # scale, rotation, centre-y, water-visible, ring-radius-step, droplets
     spec = [
         (1.00,   0, 15.5, False, 0, [(6, 24), (26, 24)]),
         (0.95, -12, 17.0, True,  1, [(7, 14), (25, 13), (11, 8), (21, 7), (4, 19), (28, 20)]),
@@ -451,7 +380,6 @@ def drown_frames():
             size = max(2, round(CELL * sc))
             spr = spr.resize((size, size), Image.NEAREST)
             fr.alpha_composite(spr, (16 - size // 2, int(round(cy)) - size // 2))
-        # water overlay
         layer, lp = new()
         if water:
             ell(lp, 16, 24.0, 11 + rstep * .6, 6 + rstep * .2, WATER)
@@ -462,13 +390,12 @@ def drown_frames():
         if i == 0:
             ring(lp, 16, 27.5, 10, 3, C(200, 235, 255, 200))
         fr = Image.alpha_composite(fr, layer)
-        # droplets / bubbles
         layer, lp = new()
         for (x, y) in drops:
             setp(lp, x, y, DROP)
             if i in (1, 2):
                 setp(lp, x + 1, y, DROP); setp(lp, x, y + 1, DROP)
-        if i in (4, 5, 6):                                              # bubbles
+        if i in (4, 5, 6):
             for bx, by in ((13, 19 - (i - 4)), (19, 15 - (i - 4) * 2), (16, 11 - (i - 4) * 2)):
                 ring_small = [(bx, by - 1), (bx - 1, by), (bx + 1, by), (bx, by + 1)]
                 for q in ring_small:
@@ -477,12 +404,8 @@ def drown_frames():
         frames.append(fr)
     return frames
 
-
-# ----------------------------------------------------------------------------
-# Sheet / atlas / preview
-# ----------------------------------------------------------------------------
 def build():
-    anims = {}      # name -> dict(frames=[Image], fps, loop, sequence)
+    anims = {}
     anims["idle"] = dict(frames=idle_frames(), fps=6, loop=True, seq=IDLE_SEQ)
     for d in DIRS:
         anims[f"walk_{d}"] = dict(frames=walk_frames(d), fps=10, loop=True)
@@ -494,7 +417,6 @@ def build():
         anims[f"hurt_{d}"] = dict(frames=hurt_frames(d), fps=8, loop=False)
     anims["drown"] = dict(frames=drown_frames(), fps=8, loop=False)
     return anims
-
 
 def write_outputs(anims, out_dir):
     os.makedirs(out_dir, exist_ok=True)
@@ -520,7 +442,6 @@ def write_outputs(anims, out_dir):
                             "size": {"w": sheet.width, "h": sheet.height}, "scale": "1",
                             "directions": DIRS}}, f, indent=1)
 
-    # preview ---------------------------------------------------------------
     Z, PAD, LABEL = 4, 4, 130
     W = LABEL + COLS * (CELL * Z + PAD)
     H = rows * (CELL * Z + PAD)
@@ -538,7 +459,6 @@ def write_outputs(anims, out_dir):
             pv.alpha_composite(big, (LABEL + i * (CELL * Z + PAD), y))
     pv.convert("RGB").save(os.path.join(out_dir, "penguin_preview.png"))
     return sheet.size
-
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()

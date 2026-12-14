@@ -6,7 +6,6 @@ const audio = (() => {
   try {
     muted = localStorage.getItem('penguinMuted') === '1';
   } catch {
-    // storage blocked: start with sound on
   }
 
   function ac() {
@@ -121,7 +120,6 @@ const audio = (() => {
       try {
         localStorage.setItem('penguinMuted', m ? '1' : '0');
       } catch {
-        // ignore
       }
       if (master) master.gain.value = m ? 0 : 0.5;
     },
