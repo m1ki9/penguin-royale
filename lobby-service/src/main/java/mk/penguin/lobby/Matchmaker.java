@@ -51,9 +51,13 @@ public class Matchmaker {
         this.waitMs = waitMs;
     }
 
-    public synchronized void join(Waiting w) {
+    /** @return false if this player is already waiting (e.g. in another tab): one player can't be twice in a match. */
+    public synchronized boolean join(Waiting w) {
+        if (queue.values().stream().anyMatch(q -> q.playerId().equals(w.playerId())))
+            return false;
         queue.put(w.session().getId(), w);
         broadcastStatus(System.currentTimeMillis());
+        return true;
     }
 
     public synchronized void leave(String sessionId) {

@@ -154,20 +154,24 @@
       margin: 0 0 20px;
     }
 
-    #o-table {
+    #o-table,
+    #b-table {
       border-collapse: collapse;
       font-size: 18px;
       min-width: 420px;
     }
 
     #o-table th,
-    #o-table td {
+    #o-table td,
+    #b-table th,
+    #b-table td {
       padding: 6px 14px;
       text-align: left;
       border-bottom: 1px solid #2c4a6e;
     }
 
-    #o-table .n {
+    #o-table .n,
+    #b-table .n {
       text-align: right;
     }
 
@@ -175,8 +179,13 @@
       color: #ffd84a;
     }
 
-    #o-table tr.me td {
+    #o-table tr.me td,
+    #b-table tr.me td {
       font-weight: bold;
+    }
+
+    #b-table tr.me td {
+      color: #ffd84a;
     }
 
     .screen {
@@ -278,8 +287,16 @@
       <button id="m-play">Play</button>
       <button id="m-solo" class="alt">Practice vs bots</button>
     </div>
+    <button id="m-board" class="alt">Leaderboard</button>
     <div id="m-error"></div>
     <p class="hint">A match starts when 4 players are waiting, or after 30 s with bots in the empty places.</p>
+  </section>
+
+  <section id="board" class="screen hidden">
+    <h2>Leaderboard</h2>
+    <table id="b-table"></table>
+    <p id="b-note" class="hint"></p>
+    <button id="b-close" class="alt">Close</button>
   </section>
 
   <section id="queue" class="screen hidden">

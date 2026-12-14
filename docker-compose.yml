@@ -1,0 +1,15 @@
+# PostgreSQL for stats-service: docker compose up -d, then start stats with --spring.profiles.active=postgres
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: penguins
+      POSTGRES_USER: penguin
+      POSTGRES_PASSWORD: penguin
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

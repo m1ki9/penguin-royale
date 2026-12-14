@@ -1,6 +1,7 @@
 // Menu, queue and the lobby connection. On MATCH_FOUND the game takes over (startMatch in main.js).
 const lobby = (() => {
   const NAME_KEY = 'penguinName';
+  const ID_KEY = 'penguinClientId';
   let ws = null;
   let lastJoin = null;
   let waitingToSend = null;
@@ -55,7 +56,7 @@ const lobby = (() => {
     } catch {
       // storage blocked: the name just isn't remembered
     }
-    send('JOIN_QUEUE', { name, solo });
+    send('JOIN_QUEUE', { name, clientId, solo });
   }
 
   function savedName() {
@@ -67,7 +68,24 @@ const lobby = (() => {
     }
   }
 
+  // the same browser is the same player on the leaderboard; ?id=anna makes a tab a different player
+  const clientId = (() => {
+    const fromUrl = (new URLSearchParams(location.search).get('id') || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (fromUrl) return fromUrl.padEnd(8, '_');
+    try {
+      let id = localStorage.getItem(ID_KEY);
+      if (!id) {
+        id = crypto.randomUUID();
+        localStorage.setItem(ID_KEY, id);
+      }
+      return id;
+    } catch {
+      return crypto.randomUUID();
+    }
+  })();
+
   return {
+    clientId,
     join,
     savedName,
     cancel: () => send('LEAVE_QUEUE', {}),
@@ -88,6 +106,29 @@ function showQueue(title) {
   $('queue').classList.remove('hidden');
   $('q-title').textContent = title;
   $('q-status').textContent = '';
+}
+
+async function showLeaderboard() {
+  $('board').classList.remove('hidden');
+  const table = $('b-table');
+  const note = $('b-note');
+  table.replaceChildren();
+  note.textContent = 'Loading...';
+  try {
+    const res = await fetch('/api/leaderboard?limit=20');
+    if (!res.ok) throw new Error(res.status);
+    const rows = await res.json();
+    note.textContent = rows.length ? '' : 'No matches played yet.';
+    if (!rows.length) return;
+    table.appendChild(row('th', ['#', 'Name', 'Wins', 'Matches', 'Pushes']));
+    rows.forEach((r, i) => {
+      const tr = row('td', [i + 1, r.name, r.wins, r.matches, r.pushes]);
+      if (r.playerId === lobby.clientId) tr.classList.add('me');
+      table.appendChild(tr);
+    });
+  } catch {
+    note.textContent = 'Stats service unavailable. (The game works without it.)';
+  }
 }
 
 function hideScreens() {
@@ -120,4 +161,6 @@ $('o-again').onclick = () => {
   lobby.again();
 };
 $('o-menu').onclick = () => showMenu();
+$('m-board').onclick = () => showLeaderboard();
+$('b-close').onclick = () => $('board').classList.add('hidden');
 showMenu();
