@@ -19,14 +19,17 @@ public class GameServerApplication {
     @EnableWebSocket
     static class WsConfig implements WebSocketConfigurer {
         private final GameHandler handler;
+        private final Mesh mesh;
 
-        WsConfig(GameHandler handler) {
+        WsConfig(GameHandler handler, Mesh mesh) {
             this.handler = handler;
+            this.mesh = mesh;
         }
 
         @Override
         public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
             registry.addHandler(handler, "/ws/game").setAllowedOriginPatterns("*");
+            registry.addHandler(mesh, "/mesh");
         }
     }
 }

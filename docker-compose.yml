@@ -1,4 +1,3 @@
-# PostgreSQL for stats-service: docker compose up -d, then start stats with --spring.profiles.active=postgres
 services:
   postgres:
     image: postgres:16

@@ -5,7 +5,6 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayDeque;
 import java.util.List;
 
-/** The last 40 things that happened (queue, matches, servers), shown on the dashboard. */
 @Component
 public class EventLog {
     public record Event(long t, String text) {

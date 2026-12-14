@@ -23,7 +23,7 @@ const lobby = (() => {
     if (ws?.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type, v: 1, ts: Date.now(), data }));
     } else {
-      waitingToSend = [type, data]; 
+      waitingToSend = [type, data];
       if (!ws) connect();
     }
   }
@@ -42,7 +42,7 @@ const lobby = (() => {
         startMatch(d);
         break;
       case 'ERROR':
-        if (d.code === 'NO_SERVER') $('q-status').textContent = d.message; 
+        if (d.code === 'NO_SERVER') $('q-status').textContent = d.message;
         else showMenu(d.message);
         break;
     }
@@ -53,7 +53,6 @@ const lobby = (() => {
     try {
       localStorage.setItem(NAME_KEY, name);
     } catch {
-      // storage blocked: the name just isn't remembered
     }
     send('JOIN_QUEUE', { name, clientId, solo });
   }

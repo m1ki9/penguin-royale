@@ -19,14 +19,17 @@ public class LobbyApplication {
     @EnableWebSocket
     static class WsConfig implements WebSocketConfigurer {
         private final LobbyHandler handler;
+        private final GameProxy proxy;
 
-        WsConfig(LobbyHandler handler) {
+        WsConfig(LobbyHandler handler, GameProxy proxy) {
             this.handler = handler;
+            this.proxy = proxy;
         }
 
         @Override
         public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
             registry.addHandler(handler, "/ws/lobby").setAllowedOriginPatterns("*");
+            registry.addHandler(proxy, "/ws/game/*").setAllowedOriginPatterns("*");
         }
     }
 }

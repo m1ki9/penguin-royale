@@ -109,6 +109,18 @@
       opacity: 0.35;
     }
 
+    .chip.here {
+      box-shadow: inset 0 0 0 1px #6fd3ff;
+    }
+
+    .peer {
+      display: inline-block;
+      margin-right: 6px;
+      padding: 0 6px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+
     .chip.away {
       outline: 1px dashed #ff6b5a;
     }
@@ -175,6 +187,11 @@
       }
       card.append(kv);
       if (!s) return card;
+      const mesh = el('div', 'kv');
+      mesh.append(el('span', null, 'mesh:'));
+      if (!s.peers.length) mesh.append(el('span', null, 'no peers'));
+      for (const peer of s.peers) mesh.append(el('span', 'peer ' + (peer.up ? 'up' : 'dn'), peer.id));
+      card.append(mesh);
       if (!s.matches.length) card.append(el('div', 'match empty', 'No active matches.'));
       for (const m of s.matches) {
         const box = el('div', 'match');
@@ -183,7 +200,10 @@
         box.append(el('div', null, `Match ${m.id.slice(0, 8)} · ${m.phase}${when} · ${alive}/${m.players.length} on the ice`));
         const chips = el('div');
         for (const p of m.players) {
-          chips.append(el('span', 'chip' + (p.bot ? ' bot' : '') + (p.alive ? '' : ' dead') + (p.connected ? '' : ' away'), p.name));
+          const chip = el('span', 'chip' + (p.bot ? ' bot' : '') + (p.alive ? '' : ' dead') + (p.connected ? '' : ' away')
+            + (p.home === n.id ? ' here' : ''), p.name);
+          chip.title = 'simulated on ' + p.home;
+          chips.append(chip);
         }
         box.append(chips);
         card.append(box);

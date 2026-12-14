@@ -25,6 +25,7 @@ import java.util.UUID;
 public class Matchmaker {
     private static final Logger log = LoggerFactory.getLogger(Matchmaker.class);
     private static final long TOKEN_TTL_MS = 15 * 60_000L;
+    private static final int MAX_NODES_PER_MATCH = 3;
 
     public record Waiting(String playerId, String name, WebSocketSession session, long joinedAt) {
     }
@@ -108,33 +109,52 @@ public class Matchmaker {
     }
 
     void createMatch(List<Waiting> humans) {
-        String matchId = UUID.randomUUID().toString();
-        var refs = humans.stream().map(h -> new Api.MatchPlayerRef(h.playerId(), h.name())).toList();
-        Api.CreateMatchRes res = null;
-        for (var node : registry.candidates()) {
-            try {
-                res = rest.post().uri(node.url() + "/internal/matches").body(new Api.CreateMatchReq(matchId, refs))
-                        .retrieve().body(Api.CreateMatchRes.class);
-                break;
-            } catch (Exception e) {
-                log.warn("{} refused match: {}", node.serverId(), e.getMessage());
+        var nodes = registry.candidates().stream().limit(MAX_NODES_PER_MATCH).toList();
+        for (int attempt = 0; attempt < 2 && !nodes.isEmpty(); attempt++) {
+            var ids = nodes.stream().map(Api.Heartbeat::serverId).toList();
+            String matchId = UUID.randomUUID().toString();
+            var refs = new ArrayList<Api.MatchPlayerRef>();
+            for (int i = 0; i < humans.size(); i++)
+                refs.add(new Api.MatchPlayerRef(humans.get(i).playerId(), humans.get(i).name(), ids.get(i % ids.size())));
+            long startAt = System.currentTimeMillis() + Rules.CONNECT_MS + Rules.COUNTDOWN_MS;
+            var req = new Api.CreateMatchReq(matchId, refs, ids, startAt);
+            var failed = new ArrayList<Api.Heartbeat>();
+            for (var node : nodes) {
+                try {
+                    rest.post().uri(node.url() + "/internal/matches").body(req).retrieve().toBodilessEntity();
+                } catch (Exception e) {
+                    log.warn("{} refused match: {}", node.serverId(), e.getMessage());
+                    failed.add(node);
+                }
             }
+            if (failed.isEmpty()) {
+                announce(humans, req);
+                return;
+            }
+            nodes = nodes.stream().filter(n -> !failed.contains(n)).toList();
         }
-        if (res == null) {
-            events.log("No game server available: " + humans.size() + " player(s) back in the queue");
-            requeue(humans);
-            humans.forEach(h -> send(h.session(), MessageType.ERROR, new Msg.Error("NO_SERVER", "No game server, still waiting...")));
-            return;
-        }
-        long exp = System.currentTimeMillis() + TOKEN_TTL_MS;
-        for (Waiting h : humans)
-            send(h.session(), MessageType.MATCH_FOUND,
-                    new Msg.MatchFound(matchId, "/ws/game/" + res.serverId(), Tokens.issue(secret, matchId, h.playerId(), exp)));
-        log.info("match {} started on {} with {} player(s)", matchId, res.serverId(), humans.size());
-        int bots = Rules.MAX_PLAYERS - humans.size();
-        events.log("Match " + matchId.substring(0, 8) + " started on " + res.serverId() + ": "
-                + String.join(", ", humans.stream().map(Waiting::name).toList()) + (bots > 0 ? " + " + bots + " bots" : ""));
+        events.log("No game server available: " + humans.size() + " player(s) back in the queue");
+        requeue(humans);
+        humans.forEach(h -> send(h.session(), MessageType.ERROR, new Msg.Error("NO_SERVER", "No game server, still waiting...")));
     }
+
+    private void announce(List<Waiting> humans, Api.CreateMatchReq req) {
+        long exp = System.currentTimeMillis() + TOKEN_TTL_MS;
+        for (int i = 0; i < humans.size(); i++) {
+            Waiting h = humans.get(i);
+            String home = req.players().get(i).home();
+            send(h.session(), MessageType.MATCH_FOUND,
+                    new Msg.MatchFound(req.matchId(), "/ws/game/" + home, Tokens.issue(secret, req.matchId(), h.playerId(), exp)));
+        }
+        log.info("match {} started on {} with {} player(s)", req.matchId(), req.nodes(), humans.size());
+        int bots = Rules.MAX_PLAYERS - humans.size();
+        var names = new ArrayList<String>();
+        for (var p : req.players())
+            names.add(p.name() + " (" + p.home() + ")");
+        events.log("Match " + req.matchId().substring(0, 8) + " started on " + String.join(", ", req.nodes()) + ": "
+                + String.join(", ", names) + (bots > 0 ? " + " + bots + " bots" : ""));
+    }
+
 
     private synchronized void requeue(List<Waiting> humans) {
         var others = new LinkedHashMap<>(queue);

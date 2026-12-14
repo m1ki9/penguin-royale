@@ -7,10 +7,6 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.Base64;
 
-/**
- * HMAC-SHA256 token: base64url(matchId|playerId|exp) + "." + base64url(hmac).
- * The lobby issues it; the game server checks it on its own with the shared secret.
- */
 public final class Tokens {
     private static final Base64.Encoder ENC = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DEC = Base64.getUrlDecoder();
@@ -23,7 +19,10 @@ public final class Tokens {
         return payload + "." + ENC.encodeToString(hmac(secret, payload));
     }
 
-    /** @return the playerId if the token is signed by us, for this match and not expired; otherwise null. */
+    public static String meshProof(String secret, String nodeId) {
+        return ENC.encodeToString(hmac(secret, "mesh|" + nodeId));
+    }
+
     public static String verify(String secret, String token, String matchId) {
         try {
             if (token == null)
