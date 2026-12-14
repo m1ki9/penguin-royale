@@ -38,10 +38,12 @@ public class Matchmaker {
     private final String gameUrl;
     private final String secret;
     private final long waitMs;
+    private final EventLog events;
 
     Matchmaker(@Value("${lobby.game-url}") String gameUrl,
             @Value("${lobby.secret}") String secret,
-            @Value("${lobby.wait-ms:30000}") long waitMs) {
+            @Value("${lobby.wait-ms:30000}") long waitMs,
+            EventLog events) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(1000);
         factory.setReadTimeout(2000);
@@ -49,6 +51,11 @@ public class Matchmaker {
         this.gameUrl = gameUrl;
         this.secret = secret;
         this.waitMs = waitMs;
+        this.events = events;
+    }
+
+    public synchronized int queueSize() {
+        return queue.size();
     }
 
     /** @return false if this player is already waiting (e.g. in another tab): one player can't be twice in a match. */
@@ -56,13 +63,17 @@ public class Matchmaker {
         if (queue.values().stream().anyMatch(q -> q.playerId().equals(w.playerId())))
             return false;
         queue.put(w.session().getId(), w);
+        events.log(w.name() + " joined the queue (" + queue.size() + " waiting)");
         broadcastStatus(System.currentTimeMillis());
         return true;
     }
 
     public synchronized void leave(String sessionId) {
-        if (queue.remove(sessionId) != null)
+        Waiting w = queue.remove(sessionId);
+        if (w != null) {
+            events.log(w.name() + " left the queue");
             broadcastStatus(System.currentTimeMillis());
+        }
     }
 
     @Scheduled(fixedRate = 1000)
@@ -114,6 +125,7 @@ public class Matchmaker {
             res = null;
         }
         if (res == null) {
+            events.log("Game server unreachable: " + humans.size() + " player(s) back in the queue");
             requeue(humans);
             humans.forEach(h -> send(h.session(), MessageType.ERROR, new Msg.Error("NO_SERVER", "No game server, still waiting...")));
             return;
@@ -122,6 +134,9 @@ public class Matchmaker {
         for (Waiting h : humans)
             send(h.session(), MessageType.MATCH_FOUND, new Msg.MatchFound(matchId, res.wsUrl(), Tokens.issue(secret, matchId, h.playerId(), exp)));
         log.info("match {} started with {} player(s)", matchId, humans.size());
+        int bots = Rules.MAX_PLAYERS - humans.size();
+        events.log("Match " + matchId.substring(0, 8) + " started: "
+                + String.join(", ", humans.stream().map(Waiting::name).toList()) + (bots > 0 ? " + " + bots + " bots" : ""));
     }
 
     /** The game server is down: put the players back at the front of the queue, still connected ones only. */

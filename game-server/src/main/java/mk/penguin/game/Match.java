@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** One match: created by the lobby with its players, joined with a token, ends after the results. */
 final class Match {
     private static final String[] BOT_NAMES = { "Pingu", "Frost", "Snowy", "Brr", "Noko", "Tux", "Icy" };
     private static final long CONNECT_TICKS = Rules.CONNECT_MS / Rules.TICK_MS;
@@ -64,14 +63,24 @@ final class Match {
         return over;
     }
 
-    /** The result for stats, once: after the match finished (not when it was abandoned). */
+    synchronized Api.MatchView view() {
+        var list = players.values().stream()
+                .map(p -> new Api.PlayerView(p.name, p.bot, p.alive, p.bot || sessions.containsKey(p.id)))
+                .toList();
+        long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
+        return new Api.MatchView(id, phase.name(), timeLeft, Math.round(iceRadius), list);
+    }
+
+    synchronized int connections() {
+        return sessions.size();
+    }
+
     synchronized Api.ResultReq takeResult() {
         var r = result;
         result = null;
         return r;
     }
 
-    /** A player arrived with a valid token. A second connection with the same token replaces the first. */
     synchronized void attach(String playerId, WebSocketSession session) {
         WebSocketSession old = sessions.put(playerId, session);
         if (old != null && old != session)
@@ -99,7 +108,6 @@ final class Match {
             return;
         phaseTicks++;
         if (phase != Phase.WAITING && sessions.isEmpty()) {
-            // nobody is connected any more: play the rest out instantly (so the result is still saved), then end
             while (phase == Phase.RUNNING)
                 runRound();
             end();
@@ -143,7 +151,7 @@ final class Match {
             startedAt = System.currentTimeMillis();
             for (Player p : players.values()) {
                 if (!p.bot && !sessions.containsKey(p.id))
-                    eliminate(p, "left"); // never connected (or left before GO!)
+                    eliminate(p, "left"); 
             }
         }
     }
@@ -250,7 +258,6 @@ final class Match {
         broadcast(Json.pack(MessageType.GAME_OVER, new Msg.GameOver(winnerId, ranking)));
     }
 
-    /** After the results: close the connections; MatchManager then forgets the match. */
     private void end() {
         over = true;
         sessions.values().forEach(s -> close(s, CloseStatus.NORMAL.withReason("match over")));
@@ -314,8 +321,10 @@ final class Match {
     private void send(String playerId, WebSocketSession session, String json) {
         try {
             synchronized (session) {
-                if (session.isOpen())
+                if (session.isOpen()) {
                     session.sendMessage(new TextMessage(json));
+                    Traffic.OUT.increment();
+                }
             }
         } catch (IOException e) {
             detach(playerId, session);

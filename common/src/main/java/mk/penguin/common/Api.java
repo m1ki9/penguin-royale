@@ -2,7 +2,6 @@ package mk.penguin.common;
 
 import java.util.List;
 
-/** Internal REST messages between the services. */
 public final class Api {
     private Api() {
     }
@@ -16,7 +15,16 @@ public final class Api {
     public record CreateMatchRes(String matchId, String wsUrl) {
     }
 
-    /** Sent by the game server to stats when a match is over. */
+    public record ServerStats(long upSec, double tickAvgMs, double tickMaxMs, int connections,
+            double msgInPerSec, double msgOutPerSec, List<MatchView> matches) {
+    }
+
+    public record MatchView(String id, String phase, long timeLeftMs, double iceRadius, List<PlayerView> players) {
+    }
+
+    public record PlayerView(String name, boolean bot, boolean alive, boolean connected) {
+    }
+
     public record ResultReq(String matchId, long startedAt, long endedAt, String winnerId, List<Msg.RankEntry> ranking) {
     }
 }

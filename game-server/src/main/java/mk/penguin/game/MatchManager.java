@@ -15,13 +15,17 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** Holds the matches on this server, ticks them all, and sends finished results to stats. */
 @Component
 public class MatchManager {
     private static final Logger log = LoggerFactory.getLogger(MatchManager.class);
     private static final int MAX_RESULT_RETRIES = 5;
 
     private final Map<String, Match> matches = new ConcurrentHashMap<>();
+    private final long startedAt = System.currentTimeMillis();
+    private final long[] tickNanos = new long[100]; // the last 5 s of ticks
+    private int tickCount;
+    private long rateAt = System.nanoTime(), lastIn, lastOut;
+    private volatile double inPerSec, outPerSec;
     private final ScheduledExecutorService statsSender = Executors.newSingleThreadScheduledExecutor();
     private final RestClient rest;
     private final String statsUrl;
@@ -34,7 +38,6 @@ public class MatchManager {
         this.statsUrl = statsUrl;
     }
 
-    /** @return the new match, or null if one with this id already exists. */
     Match create(Api.CreateMatchReq req) {
         var match = new Match(req.matchId(), req.players());
         if (matches.putIfAbsent(match.id, match) != null)
@@ -49,6 +52,43 @@ public class MatchManager {
 
     @Scheduled(fixedRate = 50)
     void tick() {
+        long t0 = System.nanoTime();
+        tickAll();
+        synchronized (tickNanos) {
+            tickNanos[tickCount++ % tickNanos.length] = System.nanoTime() - t0;
+        }
+        if (t0 - rateAt >= 1_000_000_000L) { // once a second: messages per second
+            long in = Traffic.IN.sum(), out = Traffic.OUT.sum();
+            double sec = (t0 - rateAt) / 1e9;
+            inPerSec = (in - lastIn) / sec;
+            outPerSec = (out - lastOut) / sec;
+            lastIn = in;
+            lastOut = out;
+            rateAt = t0;
+        }
+    }
+
+    Api.ServerStats stats() {
+        double avg = 0, max = 0;
+        synchronized (tickNanos) {
+            int n = Math.min(tickCount, tickNanos.length);
+            for (int i = 0; i < n; i++) {
+                avg += tickNanos[i];
+                max = Math.max(max, tickNanos[i]);
+            }
+            avg = n == 0 ? 0 : avg / n;
+        }
+        var views = matches.values().stream().map(Match::view).toList();
+        int connections = matches.values().stream().mapToInt(Match::connections).sum();
+        return new Api.ServerStats((System.currentTimeMillis() - startedAt) / 1000, round(avg / 1e6), round(max / 1e6),
+                connections, round(inPerSec), round(outPerSec), views);
+    }
+
+    private static double round(double v) {
+        return Math.round(v * 100) / 100.0;
+    }
+
+    private void tickAll() {
         for (Match m : matches.values()) {
             m.tick();
             var result = m.takeResult();
@@ -61,7 +101,6 @@ public class MatchManager {
         }
     }
 
-    /** Retries with a growing pause (1, 2, 4, 8, 16 s). Stats ignores a matchId it already has, so retrying is safe. */
     private void sendResult(Api.ResultReq result, int attempt) {
         try {
             rest.post().uri(statsUrl + "/internal/results").body(result).retrieve().toBodilessEntity();
