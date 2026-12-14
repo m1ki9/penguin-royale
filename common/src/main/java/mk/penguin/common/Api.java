@@ -15,4 +15,8 @@ public final class Api {
 
     public record CreateMatchRes(String matchId, String wsUrl) {
     }
+
+    /** Sent by the game server to stats when a match is over. */
+    public record ResultReq(String matchId, long startedAt, long endedAt, String winnerId, List<Msg.RankEntry> ranking) {
+    }
 }
