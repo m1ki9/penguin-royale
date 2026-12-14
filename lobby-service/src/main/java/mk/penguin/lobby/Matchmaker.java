@@ -21,26 +21,22 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * The waiting queue. Every second: a match starts when MIN_PLAYERS are waiting (up to MAX_PLAYERS),
- * or when the first one has waited wait-ms (bots fill the rest on the game server).
- */
 @Component
 public class Matchmaker {
     private static final Logger log = LoggerFactory.getLogger(Matchmaker.class);
-    private static final long TOKEN_TTL_MS = 15 * 60_000L; // covers the whole match
+    private static final long TOKEN_TTL_MS = 15 * 60_000L;
 
     public record Waiting(String playerId, String name, WebSocketSession session, long joinedAt) {
     }
 
-    private final LinkedHashMap<String, Waiting> queue = new LinkedHashMap<>(); // by session id, oldest first
+    private final LinkedHashMap<String, Waiting> queue = new LinkedHashMap<>();
     private final RestClient rest;
-    private final String gameUrl;
+    private final ServerRegistry registry;
     private final String secret;
     private final long waitMs;
     private final EventLog events;
 
-    Matchmaker(@Value("${lobby.game-url}") String gameUrl,
+    Matchmaker(ServerRegistry registry,
             @Value("${lobby.secret}") String secret,
             @Value("${lobby.wait-ms:30000}") long waitMs,
             EventLog events) {
@@ -48,7 +44,7 @@ public class Matchmaker {
         factory.setConnectTimeout(1000);
         factory.setReadTimeout(2000);
         this.rest = RestClient.builder().requestFactory(factory).build();
-        this.gameUrl = gameUrl;
+        this.registry = registry;
         this.secret = secret;
         this.waitMs = waitMs;
         this.events = events;
@@ -58,7 +54,6 @@ public class Matchmaker {
         return queue.size();
     }
 
-    /** @return false if this player is already waiting (e.g. in another tab): one player can't be twice in a match. */
     public synchronized boolean join(Waiting w) {
         if (queue.values().stream().anyMatch(q -> q.playerId().equals(w.playerId())))
             return false;
@@ -93,7 +88,7 @@ public class Matchmaker {
                 broadcastStatus(now);
         }
         if (batch != null)
-            createMatch(batch); // outside the lock: it calls the game server
+            createMatch(batch);
     }
 
     private List<Waiting> take(int count) {
@@ -112,34 +107,35 @@ public class Matchmaker {
             send(w.session(), MessageType.QUEUE_STATUS, new Msg.QueueStatus(pos++, queue.size(), (now - w.joinedAt()) / 1000));
     }
 
-    /** Ask the game server for a match, then send every player MATCH_FOUND with their own token. */
     void createMatch(List<Waiting> humans) {
         String matchId = UUID.randomUUID().toString();
         var refs = humans.stream().map(h -> new Api.MatchPlayerRef(h.playerId(), h.name())).toList();
-        Api.CreateMatchRes res;
-        try {
-            res = rest.post().uri(gameUrl + "/internal/matches").body(new Api.CreateMatchReq(matchId, refs))
-                    .retrieve().body(Api.CreateMatchRes.class);
-        } catch (Exception e) {
-            log.warn("game server refused match: {}", e.getMessage());
-            res = null;
+        Api.CreateMatchRes res = null;
+        for (var node : registry.candidates()) {
+            try {
+                res = rest.post().uri(node.url() + "/internal/matches").body(new Api.CreateMatchReq(matchId, refs))
+                        .retrieve().body(Api.CreateMatchRes.class);
+                break;
+            } catch (Exception e) {
+                log.warn("{} refused match: {}", node.serverId(), e.getMessage());
+            }
         }
         if (res == null) {
-            events.log("Game server unreachable: " + humans.size() + " player(s) back in the queue");
+            events.log("No game server available: " + humans.size() + " player(s) back in the queue");
             requeue(humans);
             humans.forEach(h -> send(h.session(), MessageType.ERROR, new Msg.Error("NO_SERVER", "No game server, still waiting...")));
             return;
         }
         long exp = System.currentTimeMillis() + TOKEN_TTL_MS;
         for (Waiting h : humans)
-            send(h.session(), MessageType.MATCH_FOUND, new Msg.MatchFound(matchId, res.wsUrl(), Tokens.issue(secret, matchId, h.playerId(), exp)));
-        log.info("match {} started with {} player(s)", matchId, humans.size());
+            send(h.session(), MessageType.MATCH_FOUND,
+                    new Msg.MatchFound(matchId, "/ws/game/" + res.serverId(), Tokens.issue(secret, matchId, h.playerId(), exp)));
+        log.info("match {} started on {} with {} player(s)", matchId, res.serverId(), humans.size());
         int bots = Rules.MAX_PLAYERS - humans.size();
-        events.log("Match " + matchId.substring(0, 8) + " started: "
+        events.log("Match " + matchId.substring(0, 8) + " started on " + res.serverId() + ": "
                 + String.join(", ", humans.stream().map(Waiting::name).toList()) + (bots > 0 ? " + " + bots + " bots" : ""));
     }
 
-    /** The game server is down: put the players back at the front of the queue, still connected ones only. */
     private synchronized void requeue(List<Waiting> humans) {
         var others = new LinkedHashMap<>(queue);
         queue.clear();

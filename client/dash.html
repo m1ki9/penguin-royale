@@ -144,7 +144,6 @@
   <script>
     const $ = (id) => document.getElementById(id);
 
-    // small DOM helper: el('span', 'chip bot', 'text') - text always goes in as text, never as HTML
     function el(tag, cls, text) {
       const e = document.createElement(tag);
       if (cls) e.className = cls;
@@ -160,10 +159,11 @@
     function nodeCard(n) {
       const card = el('div', 'card' + (n.up ? '' : ' down'));
       const hd = el('div', 'hd');
-      hd.append(el('b', null, `Game server ${n.id}`), el('span', 'badge ' + (n.up ? 'up' : 'dn'), n.up ? 'UP' : 'DOWN'));
+      hd.append(el('b', null, n.id), el('span', 'badge ' + (n.up ? 'up' : 'dn'), n.up ? 'UP' : 'DOWN'));
       card.append(hd);
       const kv = el('div', 'kv');
       kv.append(el('span', null, n.url));
+      if (!n.up) kv.append(el('span', null, `no heartbeat for ${Math.round(n.age / 1000)}s`));
       const s = n.stats;
       if (s) {
         kv.append(
@@ -200,6 +200,7 @@
         const matches = c.nodes.reduce((sum, n) => sum + (n.stats ? n.stats.matches.length : 0), 0);
         $('sub').textContent = `${up}/${c.nodes.length} game server(s) up · ${matches} active match(es) · ${c.queue} in the queue`;
         $('nodes').replaceChildren(...c.nodes.map(nodeCard));
+        if (!c.nodes.length) $('nodes').replaceChildren(el('div', 'card empty', 'No game server has registered yet.'));
         $('log').replaceChildren(...c.events.slice().reverse()
           .map((e) => el('div', null, `${new Date(e.t).toLocaleTimeString()}  ${e.text}`)));
       } catch {
