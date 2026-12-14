@@ -9,6 +9,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.net.URI;
 
@@ -33,7 +34,9 @@ public class StatsProxy {
             byte[] body = rest.get().uri(URI.create(statsUrl + req.getRequestURI() + (query == null ? "" : "?" + query)))
                     .retrieve().body(byte[].class);
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
-        } catch (Exception e) {
+        } catch (RestClientResponseException e) { // stats answered with an error (e.g. 404 for a new player): pass it on
+            return ResponseEntity.status(e.getStatusCode()).build();
+        } catch (Exception e) { // stats is not reachable
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
     }

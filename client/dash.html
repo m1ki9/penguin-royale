@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Penguin Royale - Dashboard</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 18px;
+      background: #06121f;
+      color: #d9eefc;
+      font: 14px system-ui, sans-serif;
+    }
+
+    h1 {
+      margin: 0 0 4px;
+      font-size: 24px;
+    }
+
+    h1 span,
+    h3 {
+      color: #5ad1ff;
+    }
+
+    h3 {
+      margin: 0 0 10px;
+      font-size: 14px;
+    }
+
+    a {
+      color: #5ad1ff;
+    }
+
+    .sub {
+      opacity: 0.75;
+      margin-bottom: 14px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(380px, 1fr) minmax(320px, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      background: #0c2036;
+      border: 1px solid #1d3d5f;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+
+    .card.down {
+      opacity: 0.6;
+    }
+
+    .hd {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 12px;
+      color: #04101f;
+    }
+
+    .up {
+      background: #6be37a;
+    }
+
+    .dn {
+      background: #ff6b5a;
+    }
+
+    .kv {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      opacity: 0.85;
+    }
+
+    .match {
+      border-top: 1px solid #1d3d5f;
+      padding-top: 10px;
+      margin-top: 10px;
+    }
+
+    .chip {
+      display: inline-block;
+      margin: 2px 4px 2px 0;
+      padding: 1px 8px;
+      border-radius: 6px;
+      background: #12304d;
+      font-size: 12px;
+    }
+
+    .chip.bot {
+      opacity: 0.55;
+    }
+
+    .chip.dead {
+      text-decoration: line-through;
+      opacity: 0.35;
+    }
+
+    .chip.away {
+      outline: 1px dashed #ff6b5a;
+    }
+
+    .log {
+      font: 12px ui-monospace, Consolas, monospace;
+      max-height: 520px;
+      overflow: auto;
+      line-height: 1.6;
+    }
+
+    .log div {
+      border-bottom: 1px solid #12304d;
+    }
+
+    .empty {
+      opacity: 0.6;
+    }
+  </style>
+</head>
+<body>
+  <h1>PENGUIN <span>ROYALE</span> &middot; dashboard</h1>
+  <div class="sub" id="sub">connecting...</div>
+  <div class="grid">
+    <div id="nodes"></div>
+    <div class="card">
+      <h3>Events</h3>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+  <p class="sub"><a href="/">&larr; back to the game</a> &middot; dashed outline: a person not connected &middot; struck through: fell in</p>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    // small DOM helper: el('span', 'chip bot', 'text') - text always goes in as text, never as HTML
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+
+    function time(ms) {
+      const s = Math.ceil(ms / 1000);
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    function nodeCard(n) {
+      const card = el('div', 'card' + (n.up ? '' : ' down'));
+      const hd = el('div', 'hd');
+      hd.append(el('b', null, `Game server ${n.id}`), el('span', 'badge ' + (n.up ? 'up' : 'dn'), n.up ? 'UP' : 'DOWN'));
+      card.append(hd);
+      const kv = el('div', 'kv');
+      kv.append(el('span', null, n.url));
+      const s = n.stats;
+      if (s) {
+        kv.append(
+          el('span', null, `up ${s.upSec}s`),
+          el('span', null, `tick ${s.tickAvgMs} ms (max ${s.tickMaxMs})`),
+          el('span', null, `messages in ${s.msgInPerSec}/s, out ${s.msgOutPerSec}/s`),
+          el('span', null, `${s.connections} connected`),
+        );
+      }
+      card.append(kv);
+      if (!s) return card;
+      if (!s.matches.length) card.append(el('div', 'match empty', 'No active matches.'));
+      for (const m of s.matches) {
+        const box = el('div', 'match');
+        const alive = m.players.filter((p) => p.alive).length;
+        const when = m.phase === 'RUNNING' ? ` · ${time(m.timeLeftMs)} left · ice ${m.iceRadius}` : '';
+        box.append(el('div', null, `Match ${m.id.slice(0, 8)} · ${m.phase}${when} · ${alive}/${m.players.length} on the ice`));
+        const chips = el('div');
+        for (const p of m.players) {
+          chips.append(el('span', 'chip' + (p.bot ? ' bot' : '') + (p.alive ? '' : ' dead') + (p.connected ? '' : ' away'), p.name));
+        }
+        box.append(chips);
+        card.append(box);
+      }
+      return card;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch('/api/cluster');
+        if (!res.ok) throw new Error(res.status);
+        const c = await res.json();
+        const up = c.nodes.filter((n) => n.up).length;
+        const matches = c.nodes.reduce((sum, n) => sum + (n.stats ? n.stats.matches.length : 0), 0);
+        $('sub').textContent = `${up}/${c.nodes.length} game server(s) up · ${matches} active match(es) · ${c.queue} in the queue`;
+        $('nodes').replaceChildren(...c.nodes.map(nodeCard));
+        $('log').replaceChildren(...c.events.slice().reverse()
+          .map((e) => el('div', null, `${new Date(e.t).toLocaleTimeString()}  ${e.text}`)));
+      } catch {
+        $('sub').textContent = 'Lobby unreachable';
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 1000);
+  </script>
+</body>
+</html>
