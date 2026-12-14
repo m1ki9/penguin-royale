@@ -5,11 +5,11 @@ import mk.penguin.common.Rules;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Internal REST API: the lobby creates matches here. */
 @RestController
 public class MatchController {
     private final MatchManager manager;
@@ -18,6 +18,11 @@ public class MatchController {
     MatchController(MatchManager manager, @Value("${game.public-ws-url}") String wsUrl) {
         this.manager = manager;
         this.wsUrl = wsUrl;
+    }
+
+    @GetMapping("/internal/stats")
+    Api.ServerStats stats() {
+        return manager.stats();
     }
 
     @PostMapping("/internal/matches")

@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** WebSocket /ws/game: HELLO (matchId + token from the lobby) -> WELCOME, then INPUT. */
 @Component
 public class GameHandler extends TextWebSocketHandler {
     private record Conn(Match match, String playerId) {
@@ -33,6 +32,7 @@ public class GameHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
+        Traffic.IN.increment();
         Envelope env;
         try {
             env = Json.unpack(message.getPayload());
