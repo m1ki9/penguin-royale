@@ -42,6 +42,8 @@ final class Match {
     private final Bots bots = new Bots();
     private int botSeq;
     private boolean over;
+    private long startedAt;
+    private Api.ResultReq result;
 
     Match(String id, List<Api.MatchPlayerRef> humans) {
         this.id = id;
@@ -60,6 +62,13 @@ final class Match {
 
     boolean isOver() {
         return over;
+    }
+
+    /** The result for stats, once: after the match finished (not when it was abandoned). */
+    synchronized Api.ResultReq takeResult() {
+        var r = result;
+        result = null;
+        return r;
     }
 
     /** A player arrived with a valid token. A second connection with the same token replaces the first. */
@@ -90,7 +99,10 @@ final class Match {
             return;
         phaseTicks++;
         if (phase != Phase.WAITING && sessions.isEmpty()) {
-            end(); // nobody is connected any more: no point simulating for the bots alone
+            // nobody is connected any more: play the rest out instantly (so the result is still saved), then end
+            while (phase == Phase.RUNNING)
+                runRound();
+            end();
             return;
         }
         switch (phase) {
@@ -128,6 +140,7 @@ final class Match {
             phase = Phase.RUNNING;
             phaseTicks = 0;
             runTicks = 0;
+            startedAt = System.currentTimeMillis();
             for (Player p : players.values()) {
                 if (!p.bot && !sessions.containsKey(p.id))
                     eliminate(p, "left"); // never connected (or left before GO!)
@@ -230,6 +243,7 @@ final class Match {
             ranking.add(new Msg.RankEntry(p.id, p.name, p.place, p.pushes, p.survivedMs, p.bot));
         }
         String winnerId = aliveCount() == 1 ? order.get(0).id : null;
+        result = new Api.ResultReq(id, startedAt, System.currentTimeMillis(), winnerId, ranking);
         phase = Phase.FINISHED;
         phaseTicks = 0;
         broadcastState();
