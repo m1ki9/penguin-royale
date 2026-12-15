@@ -3,6 +3,8 @@ package mk.penguin.game;
 import mk.penguin.common.Msg;
 import mk.penguin.common.Rules;
 
+import java.util.ArrayDeque;
+
 final class Player {
     final String id, name, color;
     double x, y, vx, vy;
@@ -17,7 +19,9 @@ final class Player {
     long survivedMs;
     int charge, dashCd;
     boolean justDashed;
-    volatile Msg.Input input = new Msg.Input(false, false, false, false, false);
+    volatile Msg.Input input = new Msg.Input(false, false, false, false, false, 0);
+    private final ArrayDeque<Msg.Input> queued = new ArrayDeque<>();
+    int ack;
 
     Player(String id, String name, String color, double x, double y) {
         this.id = id;
@@ -31,7 +35,28 @@ final class Player {
         return new Msg.PlayerInfo(id, name, color, bot);
     }
 
+    synchronized void offer(Msg.Input in) {
+        if (in.seq() <= ack && ack > 0)
+            return;
+        if (queued.size() >= Rules.MAX_QUEUED_INPUTS)
+            queued.poll();
+        queued.add(in);
+    }
+
+    synchronized void clearInputs() {
+        queued.clear();
+        input = new Msg.Input(false, false, false, false, false, 0);
+    }
+
     void step() {
+        Msg.Input next;
+        synchronized (this) {
+            next = queued.poll();
+        }
+        if (next != null) {
+            input = next;
+            ack = next.seq();
+        }
         Msg.Input in = input;
         vx *= Rules.FRICTION;
         vy *= Rules.FRICTION;
@@ -94,6 +119,10 @@ final class Player {
         int chargePct = charge * 100 / Rules.DASH_CHARGE_TICKS;
         int cooldownPct = dashCd * 100 / Rules.DASH_COOLDOWN_TICKS;
         return new Msg.PlayerState(id, round(x), round(y), alive, chargePct, cooldownPct);
+    }
+
+    Msg.You toYou() {
+        return new Msg.You(ack, x, y, vx, vy, charge, dashCd);
     }
 
     private static double round(double v) {

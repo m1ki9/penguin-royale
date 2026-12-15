@@ -86,10 +86,10 @@ final class Bots {
 
         double len = Math.hypot(dx, dy);
         if (len < 0.15) {
-            b.input = new Msg.Input(false, false, false, false, false);
+            b.input = new Msg.Input(false, false, false, false, false, 0);
             return;
         }
         double nx = dx / len, ny = dy / len;
-        b.input = new Msg.Input(ny < -DEAD_ZONE, ny > DEAD_ZONE, nx < -DEAD_ZONE, nx > DEAD_ZONE, false);
+        b.input = new Msg.Input(ny < -DEAD_ZONE, ny > DEAD_ZONE, nx < -DEAD_ZONE, nx > DEAD_ZONE, false, 0);
     }
 }

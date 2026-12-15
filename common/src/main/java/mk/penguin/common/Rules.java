@@ -20,6 +20,7 @@ public final class Rules {
     public static final int DASH_COOLDOWN_TICKS = 40;
 
     public static final double PLAYER_RADIUS = 16;
+    public static final int MAX_QUEUED_INPUTS = 4;
     public static final double PUSH_FACTOR = 1.9;
     public static final double PUSH_BASE = 160;
     public static final int HIT_COOLDOWN_TICKS = 6;
