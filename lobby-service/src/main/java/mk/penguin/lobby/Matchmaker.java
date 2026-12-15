@@ -6,6 +6,7 @@ import mk.penguin.common.MessageType;
 import mk.penguin.common.Msg;
 import mk.penguin.common.Rules;
 import mk.penguin.common.Tokens;
+import mk.penguin.common.Wire;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,7 +20,10 @@ import org.springframework.web.socket.WebSocketSession;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 @Component
 public class Matchmaker {
@@ -30,7 +34,11 @@ public class Matchmaker {
     public record Waiting(String playerId, String name, WebSocketSession session, long joinedAt) {
     }
 
+    private record Active(Api.CreateMatchReq req, long createdAt) {
+    }
+
     private final LinkedHashMap<String, Waiting> queue = new LinkedHashMap<>();
+    private final Map<String, Active> active = new ConcurrentHashMap<>();
     private final RestClient rest;
     private final ServerRegistry registry;
     private final String secret;
@@ -49,6 +57,25 @@ public class Matchmaker {
         this.secret = secret;
         this.waitMs = waitMs;
         this.events = events;
+    }
+
+    public String rejoin(String matchId, String token) {
+        Active a = matchId == null ? null : active.get(matchId);
+        String playerId = a == null ? null : Tokens.verify(secret, token, matchId);
+        if (playerId == null)
+            return null;
+        var ref = a.req().players().stream().filter(p -> p.playerId().equals(playerId)).findFirst().orElse(null);
+        if (ref == null)
+            return null;
+        var up = registry.alive().stream().map(Api.Heartbeat::serverId).collect(Collectors.toSet());
+        var live = a.req().nodes().stream().filter(up::contains).toList();
+        if (live.isEmpty())
+            return "";
+        if (live.contains(ref.home()))
+            return ref.home();
+        String node = Wire.ownerOf(playerId, live);
+        events.log(ref.name() + " rejoined match " + matchId.substring(0, 8) + " on " + node + " (" + ref.home() + " is down)");
+        return node;
     }
 
     public synchronized int queueSize() {
@@ -74,6 +101,8 @@ public class Matchmaker {
 
     @Scheduled(fixedRate = 1000)
     public void tick() {
+        long cutoff = System.currentTimeMillis() - TOKEN_TTL_MS;
+        active.values().removeIf(a -> a.createdAt() < cutoff);
         List<Waiting> batch = null;
         synchronized (this) {
             if (queue.isEmpty())
@@ -140,6 +169,7 @@ public class Matchmaker {
 
     private void announce(List<Waiting> humans, Api.CreateMatchReq req) {
         long exp = System.currentTimeMillis() + TOKEN_TTL_MS;
+        active.put(req.matchId(), new Active(req, System.currentTimeMillis()));
         for (int i = 0; i < humans.size(); i++) {
             Waiting h = humans.get(i);
             String home = req.players().get(i).home();
