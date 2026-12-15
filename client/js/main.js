@@ -6,6 +6,22 @@ const ICE_EDGE = 0x8fd0f5;
 const DOOMED_FILL = 0xb4c4ee;
 const WARN_COLOR = 0xff5a4f;
 const MIN_VIEW_RADIUS = 60;
+const DT = TICK_MS / 1000;
+const ACCEL = 900;
+const MAX_SPEED = 220;
+const FRICTION = 0.94;
+const DASH_CHARGE_TICKS = 20;
+const DASH_MIN_TICKS = 3;
+const DASH_MIN_SPEED = 180;
+const DASH_MAX_SPEED = 450;
+const CHARGE_ACCEL_MULT = 0.5;
+const DASH_COOLDOWN_TICKS = 40;
+const INTERP_MS = 100;
+const DASH_SLIDE_SPEED = 240;
+const SMOOTH_MS = 120;
+const SNAP_DISTANCE = 80;
+const MAX_PENDING = 40;
+const SNAPS_KEPT = 20;
 const REJOIN_MS = 15000;
 const REJOIN_RETRY_MS = 1000;
 const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'];
@@ -34,12 +50,75 @@ const ICE_CHIP_COLOR = 0x6fa8d6;
 const $ = (id) => document.getElementById(id);
 const LABEL_STYLE = { fontFamily: 'monospace', fontSize: '14px', color: '#ffffff', stroke: '#0d1f3c', strokeThickness: 4 };
 
+function step(s, input) {
+  s.vx *= FRICTION;
+  s.vy *= FRICTION;
+  const ax = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const ay = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+  const len = Math.hypot(ax, ay);
+  dash(s, input, ax, ay, len);
+  if (len > 0) {
+    const before = Math.hypot(s.vx, s.vy);
+    const accel = ACCEL * (s.charge > 0 ? CHARGE_ACCEL_MULT : 1);
+    s.vx += (ax / len) * accel * DT;
+    s.vy += (ay / len) * accel * DT;
+    const limit = Math.max(MAX_SPEED, before);
+    const speed = Math.hypot(s.vx, s.vy);
+    if (speed > limit) {
+      s.vx *= limit / speed;
+      s.vy *= limit / speed;
+    }
+  }
+  s.x += s.vx * DT;
+  s.y += s.vy * DT;
+  if (s.cd > 0) s.cd--;
+}
+
+function dash(s, input, ax, ay, len) {
+  if (input.slide && s.cd <= 0) {
+    s.charge = Math.min(DASH_CHARGE_TICKS, s.charge + 1);
+    return;
+  }
+  if (s.charge === 0) return;
+  const charged = s.charge;
+  s.charge = 0;
+  if (input.slide || charged < DASH_MIN_TICKS) return;
+  let dx = ax;
+  let dy = ay;
+  let dl = len;
+  if (dl === 0) {
+    dx = s.vx;
+    dy = s.vy;
+    dl = Math.hypot(dx, dy);
+  }
+  if (dl < 1e-6) return;
+  const power = charged / DASH_CHARGE_TICKS;
+  const speed = DASH_MIN_SPEED + (DASH_MAX_SPEED - DASH_MIN_SPEED) * power;
+  s.vx += (dx / dl) * speed;
+  s.vy += (dy / dl) * speed;
+  s.cd = DASH_COOLDOWN_TICKS;
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
 class GameScene extends Phaser.Scene {
   constructor() {
     super('game');
     this.penguins = new Map();
     this.infos = new Map();
     this.phase = null;
+    this.seq = 0;
+    this.resetPrediction();
+  }
+
+  resetPrediction() {
+    this.pending = [];
+    this.pred = null;
+    this.prevPred = null;
+    this.predAt = 0;
+    this.offset = { x: 0, y: 0 };
+    this.snaps = [];
+    this.sentAt = new Map();
   }
 
   preload() {
@@ -178,6 +257,8 @@ class GameScene extends Phaser.Scene {
     if (msg.type === 'WELCOME') {
       this.myId = msg.data.playerId;
       this.rejoinUntil = null;
+      this.pred = null;
+      this.pending = [];
       this.drawIce(msg.data.iceRadius);
     }
     if (msg.type === 'PLAYERS') {
@@ -234,6 +315,10 @@ class GameScene extends Phaser.Scene {
 
   onState(state) {
     this.phase = state.phase;
+    const now = performance.now();
+    this.snaps.push({ t: now, players: new Map(state.players.map((p) => [p.id, p])) });
+    if (this.snaps.length > SNAPS_KEPT) this.snaps.shift();
+    this.reconcile(state, now);
     const warnOver = this.warn && Date.now() > this.warn.until;
     if (warnOver) this.warn = null;
     this.drawIce(state.iceRadius, warnOver);
@@ -366,6 +451,8 @@ class GameScene extends Phaser.Scene {
     this.penguins.clear();
     this.winner = null;
     this.warn = null;
+    this.resetPrediction();
+    $('h-ping').textContent = '';
     this.fitCamera();
   }
 
@@ -396,7 +483,7 @@ class GameScene extends Phaser.Scene {
   }
 
   sendInput() {
-    if (!this.myId) return;
+    if (!this.myId || !this.pred || this.ws?.readyState !== WebSocket.OPEN) return;
 
     const k = this.keys;
     const data = {
@@ -405,13 +492,119 @@ class GameScene extends Phaser.Scene {
       left: k.left.isDown || k.a.isDown,
       right: k.right.isDown || k.d.isDown,
       slide: k.space.isDown,
+      seq: ++this.seq,
     };
     this.send('INPUT', data);
+    const now = performance.now();
+    this.sentAt.set(data.seq, now);
+    this.pending.push(data);
+    if (this.pending.length > MAX_PENDING) this.pending.shift();
+    this.offset = this.currentOffset(now);
+    this.prevPred = { ...this.pred };
+    step(this.pred, data);
+    this.predAt = now;
+  }
+
+  reconcile(state, now) {
+    const me = state.players.find((p) => p.id === this.myId);
+    const you = state.you;
+    if (!you || state.phase !== 'RUNNING' || !me?.alive) {
+      this.pred = null;
+      this.pending = [];
+      return;
+    }
+    const sent = this.sentAt.get(you.ack);
+    if (sent !== undefined) {
+      $('h-ping').textContent = `ping ${Math.round(now - sent)} ms`;
+      for (const seq of this.sentAt.keys()) if (seq <= you.ack) this.sentAt.delete(seq);
+    }
+    this.pending = this.pending.filter((input) => input.seq > you.ack);
+    const fresh = { x: you.x, y: you.y, vx: you.vx, vy: you.vy, charge: you.charge, cd: you.cd };
+    for (const input of this.pending) step(fresh, input);
+    if (!this.pred) {
+      this.pred = fresh;
+      this.prevPred = { ...fresh };
+      this.predAt = now;
+      this.offset = { x: 0, y: 0 };
+      return;
+    }
+    const ex = this.pred.x - fresh.x;
+    const ey = this.pred.y - fresh.y;
+    const offset = this.currentOffset(now);
+    if (Math.hypot(offset.x + ex, offset.y + ey) > SNAP_DISTANCE) {
+      this.offset = { x: 0, y: 0 };
+      this.prevPred = { ...fresh };
+    } else {
+      this.offset = { x: offset.x + ex, y: offset.y + ey };
+      this.prevPred.x -= ex;
+      this.prevPred.y -= ey;
+    }
+    this.offsetAt = now;
+    this.pred = fresh;
+  }
+
+  currentOffset(now) {
+    const fade = Math.exp(-(now - (this.offsetAt ?? now)) / SMOOTH_MS);
+    this.offsetAt = now;
+    return { x: this.offset.x * fade, y: this.offset.y * fade };
+  }
+
+  predictedPosition(now) {
+    const t = Math.min(1, Math.max(0, (now - this.predAt) / TICK_MS));
+    const offset = this.currentOffset(now);
+    this.offset = offset;
+    return {
+      x: lerp(this.prevPred.x, this.pred.x, t) + offset.x,
+      y: lerp(this.prevPred.y, this.pred.y, t) + offset.y,
+      charge: Math.round((this.pred.charge * 100) / DASH_CHARGE_TICKS),
+      cooldown: Math.round((this.pred.cd * 100) / DASH_COOLDOWN_TICKS),
+    };
+  }
+
+  interpolated(id, now) {
+    const at = now - INTERP_MS;
+    const snaps = this.snaps;
+    let i = snaps.length - 1;
+    while (i > 0 && snaps[i - 1].t > at) i--;
+    const b = snaps[i]?.players.get(id);
+    const a = i > 0 ? snaps[i - 1].players.get(id) : null;
+    if (!b) return null;
+    if (!a || snaps[i].t <= at) return b;
+    const t = Math.min(1, Math.max(0, (at - snaps[i - 1].t) / (snaps[i].t - snaps[i - 1].t)));
+    return { ...b, x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) };
+  }
+
+  update() {
+    if (!this.snaps.length) return;
+    const now = performance.now();
+    const last = this.snaps[this.snaps.length - 1].players;
+    this.bars.clear();
+    for (const [id, penguin] of this.penguins) {
+      const p = last.get(id);
+      if (!p || !p.alive || penguin.falling) continue;
+      const shown = id === this.myId && this.pred ? this.predictedPosition(now) : this.interpolated(id, now);
+      if (!shown) continue;
+      const dx = shown.x - penguin.sprite.x;
+      const dy = shown.y - (penguin.sprite.y + (penguin.jumpY || 0));
+      const elapsed = Math.max(1, now - (penguin.shownAt ?? now - TICK_MS));
+      const speed = (Math.hypot(dx, dy) * 1000) / elapsed;
+      if (penguin.charge > 0 && shown.charge === 0) penguin.dashAt = now;
+      if (penguin.dashAt && now - penguin.dashAt < TICK_MS * 3 && speed > DASH_SLIDE_SPEED) {
+        this.dashSlide(penguin, dx, dy);
+        penguin.dashAt = null;
+      }
+      penguin.shownAt = now;
+      penguin.charge = shown.charge;
+      const y = shown.y - (penguin.jumpY || 0);
+      penguin.sprite.setPosition(shown.x, y).setDepth(1 + shown.y / 10000);
+      penguin.label.setPosition(shown.x, y - 30);
+      penguin.you?.setPosition(shown.x, y - 48);
+      this.drawBar(shown.x, y + 36, shown.charge, id === this.myId ? shown.cooldown : 0);
+    }
   }
 
   render(players) {
     const present = new Set();
-    this.bars.clear();
     for (const p of players) {
       const info = this.infos.get(p.id);
       if (!info) continue;
@@ -421,19 +614,7 @@ class GameScene extends Phaser.Scene {
         penguin = this.addPenguin(info, p.x, p.y);
         this.penguins.set(p.id, penguin);
       }
-      if (!p.alive) {
-        this.fall(penguin, p.x, p.y);
-        continue;
-      }
-      const dx = p.x - penguin.sprite.x;
-      const dy = p.y - (penguin.sprite.y + (penguin.jumpY || 0));
-      if (penguin.charge > 0 && p.charge === 0 && Math.hypot(dx, dy) > 12) this.dashSlide(penguin, dx, dy);
-      penguin.charge = p.charge;
-      const y = p.y - (penguin.jumpY || 0);
-      penguin.sprite.setPosition(p.x, y).setDepth(1 + p.y / 10000);
-      penguin.label.setPosition(p.x, y - 30);
-      penguin.you?.setPosition(p.x, y - 48);
-      this.drawBar(p.x, y + 36, p.charge, p.id === this.myId ? p.cooldown : 0);
+      if (!p.alive) this.fall(penguin, p.x, p.y);
     }
     for (const [id, penguin] of this.penguins) {
       if (!present.has(id)) {
