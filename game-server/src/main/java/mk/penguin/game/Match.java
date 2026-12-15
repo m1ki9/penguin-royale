@@ -123,7 +123,7 @@ final class Match {
     void input(String playerId, Msg.Input input) {
         Player player = players.get(playerId);
         if (player != null && player.local && !player.bot && player.alive)
-            player.input = input;
+            player.offer(input);
     }
 
     synchronized void tick() {
@@ -192,7 +192,7 @@ final class Match {
         orphanSince.remove(p.id);
         p.home = self;
         p.local = true;
-        p.input = new Msg.Input(false, false, false, false, false);
+        p.clearInputs();
     }
 
     private boolean checkAbandoned(long now) {
@@ -467,9 +467,14 @@ final class Match {
         var states = players.values().stream().map(Player::toState).toList();
         long timeLeft = Math.max(0, Rules.MATCH_MS - runTicks * Rules.TICK_MS);
         double radius = Math.round(iceRadius * 10) / 10.0;
-        var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states,
-                holes.holeStates(), holes.crackStates(runTicks));
-        broadcast(Json.pack(MessageType.STATE, state));
+        var holeStates = holes.holeStates();
+        var crackStates = holes.crackStates(runTicks);
+        sessions.forEach((playerId, s) -> {
+            Player p = players.get(playerId);
+            var state = new Msg.State(phase.name(), radius, timeLeft, nextShrinkInMs(), states, holeStates,
+                    crackStates, p.local ? p.toYou() : null);
+            send(playerId, s, Json.pack(MessageType.STATE, state));
+        });
     }
 
     private void broadcast(String json) {
