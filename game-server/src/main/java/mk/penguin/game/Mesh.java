@@ -105,7 +105,7 @@ public class Mesh extends TextWebSocketHandler {
 
     private void hello(WebSocketSession s) {
         try {
-            var msg = new Wire.Peer("hello", null, serverId, Tokens.meshProof(secret, serverId), null, null);
+            var msg = new Wire.Peer("hello", null, serverId, Tokens.meshProof(secret, serverId), null, null, null);
             s.sendMessage(new TextMessage(Json.MAPPER.writeValueAsString(msg)));
         } catch (Exception e) {
             log.debug("hello failed: {}", e.getMessage());
@@ -129,11 +129,13 @@ public class Mesh extends TextWebSocketHandler {
         if (l == null)
             return;
         l.lastSeen = System.currentTimeMillis();
-        if (!"state".equals(m.t()))
-            return;
         Match match = manager.get(m.m());
-        if (match != null)
+        if (match == null)
+            return;
+        if ("state".equals(m.t()))
             match.onPeer(from, m.recs(), m.ev());
+        else if ("push".equals(m.t()) && m.push() != null)
+            match.onPush(m.push());
     }
 
     private void onHello(WebSocketSession session, Wire.Peer m) {
