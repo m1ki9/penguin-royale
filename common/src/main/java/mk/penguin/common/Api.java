@@ -37,6 +37,12 @@ public final class Api {
     public record PlayerView(String name, boolean bot, boolean alive, boolean connected, String home) {
     }
 
+    public record RejoinReq(String matchId, String token) {
+    }
+
+    public record RejoinRes(String serverUrl) {
+    }
+
     public record ResultReq(String matchId, long startedAt, long endedAt, String winnerId, List<Msg.RankEntry> ranking) {
     }
 }

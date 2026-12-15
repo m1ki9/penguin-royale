@@ -6,6 +6,8 @@ import mk.penguin.common.MessageType;
 import mk.penguin.common.Msg;
 import mk.penguin.common.Rules;
 import mk.penguin.common.Wire;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -16,12 +18,17 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 final class Match {
+    private static final Logger log = LoggerFactory.getLogger(Match.class);
     private static final String[] BOT_NAMES = { "Pingu", "Frost", "Snowy", "Brr", "Noko", "Tux", "Icy" };
     private static final long MAX_MATCH_TICKS = (Rules.MATCH_MS + Rules.SUDDEN_DEATH_MS + 10_000) / Rules.TICK_MS;
     private static final long ABANDON_MS = 8_000;
+    private static final long NODE_GRACE_MS = 5_000;
+    private static final long BOT_ADOPT_MS = 800;
+    private static final long ORPHAN_MS = 20_000;
 
     enum Phase {
         WAITING, COUNTDOWN, RUNNING, FINISHED
@@ -38,6 +45,9 @@ final class Match {
     private final Holes holes;
     private final Bots bots = new Bots();
     private final List<Wire.Ev> outbox = new ArrayList<>();
+    private final Set<String> seen = ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> orphanSince = new HashMap<>();
+    private final long createdAt = System.currentTimeMillis();
     private double iceRadius = Rules.ICE_START;
     private Phase phase = Phase.WAITING;
     private long runTicks;
@@ -64,9 +74,9 @@ final class Match {
             addPlayer("bot-" + i, BOT_NAMES[i % BOT_NAMES.length], slot, nodes.get(slot % nodes.size())).bot = true;
     }
 
-    boolean hasPlayer(String playerId) {
+    synchronized boolean canJoin(String playerId) {
         Player p = players.get(playerId);
-        return p != null && !p.bot && p.local;
+        return p != null && !p.bot && (p.local || !liveNodes(System.currentTimeMillis()).contains(p.home));
     }
 
     boolean isOver() {
@@ -92,6 +102,9 @@ final class Match {
     }
 
     synchronized void attach(String playerId, WebSocketSession session) {
+        Player p = players.get(playerId);
+        if (!p.local)
+            adopt(p);
         WebSocketSession old = sessions.put(playerId, session);
         if (old != null && old != session)
             close(old, CloseStatus.NORMAL.withReason("connected again"));
@@ -135,10 +148,51 @@ final class Match {
                 }
             }
         }
-        if (phase != Phase.FINISHED && checkAbandoned(now))
-            return;
+        if (phase != Phase.FINISHED) {
+            checkNodes(now);
+            if (checkAbandoned(now))
+                return;
+        }
         sendToPeers();
         broadcastState();
+    }
+
+    private List<String> liveNodes(long now) {
+        var up = mesh.liveIds();
+        return nodes.stream()
+                .filter(n -> n.equals(self) || up.contains(n) || !seen.contains(n) && now - createdAt < NODE_GRACE_MS)
+                .toList();
+    }
+
+    private void checkNodes(long now) {
+        var live = liveNodes(now);
+        for (Player p : players.values()) {
+            if (p.local)
+                continue;
+            if (live.contains(p.home)) {
+                orphanSince.remove(p.id);
+                continue;
+            }
+            p.connected = false;
+            long since = orphanSince.computeIfAbsent(p.id, k -> now);
+            if (!self.equals(Wire.ownerOf(p.id, live)))
+                continue;
+            if (p.bot && now - since >= BOT_ADOPT_MS) {
+                adopt(p);
+            } else if (!p.bot && now - since >= ORPHAN_MS) {
+                adopt(p);
+                if (phase == Phase.RUNNING && p.alive)
+                    eliminate(p, "left");
+            }
+        }
+    }
+
+    private void adopt(Player p) {
+        log.info("{}: match {} took over {} from {}", self, id.substring(0, 8), p.name, p.home);
+        orphanSince.remove(p.id);
+        p.home = self;
+        p.local = true;
+        p.input = new Msg.Input(false, false, false, false, false);
     }
 
     private boolean checkAbandoned(long now) {
@@ -243,6 +297,7 @@ final class Match {
     synchronized void onPeer(String from, List<Wire.Rec> recs, List<Wire.Ev> events) {
         if (over)
             return;
+        seen.add(from);
         if (events != null) {
             for (Wire.Ev e : events)
                 applyEvent(e);
@@ -252,6 +307,7 @@ final class Match {
                 Player p = players.get(r.id());
                 if (p == null || p.local)
                     continue;
+                p.home = from;
                 p.x = r.x();
                 p.y = r.y();
                 p.vx = r.vx();

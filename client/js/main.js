@@ -6,6 +6,8 @@ const ICE_EDGE = 0x8fd0f5;
 const DOOMED_FILL = 0xb4c4ee;
 const WARN_COLOR = 0xff5a4f;
 const MIN_VIEW_RADIUS = 60;
+const REJOIN_MS = 15000;
+const REJOIN_RETRY_MS = 1000;
 const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'cyan'];
 const DIRS = ['down', 'up', 'left', 'right'];
 const PUSH_FIRST_FRAME = 72;
@@ -117,58 +119,103 @@ class GameScene extends Phaser.Scene {
   play(found) {
     this.leave();
     this.input.keyboard.enableGlobalCapture();
+    this.found = found;
+    this.connect(found.serverUrl);
+  }
+
+  connect(serverUrl) {
+    const found = this.found;
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    this.ws = new WebSocket(`${scheme}://${location.host}${found.serverUrl}`);
-    this.ws.onopen = () => this.send('HELLO', { matchId: found.matchId, token: found.token });
-    this.ws.onclose = () => {
-      if (this.phase !== 'FINISHED') showMenu('Lost the connection to the game');
+    const ws = new WebSocket(`${scheme}://${location.host}${serverUrl}`);
+    this.ws = ws;
+    ws.onopen = () => this.send('HELLO', { matchId: found.matchId, token: found.token });
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (this.phase === 'FINISHED') return;
+      this.rejoinUntil ??= Date.now() + REJOIN_MS;
+      this.rejoin(found);
     };
-    this.ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
-      if (msg.type === 'ERROR') {
-        this.leave();
-        showMenu(msg.data.message);
-        return;
+    ws.onmessage = (event) => this.onMessage(JSON.parse(event.data));
+  }
+
+  async rejoin(found) {
+    $('h-center').textContent = 'Connection lost, reconnecting...';
+    $('h-center').classList.remove('big');
+    while (this.found === found && Date.now() < this.rejoinUntil) {
+      await new Promise((resolve) => setTimeout(resolve, REJOIN_RETRY_MS));
+      if (this.found !== found) return;
+      try {
+        const res = await fetch('/api/rejoin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ matchId: found.matchId, token: found.token }),
+        });
+        if (res.status === 404) break;
+        if (res.ok) {
+          this.connect((await res.json()).serverUrl);
+          return;
+        }
+      } catch {
       }
-      if (msg.type === 'WELCOME') {
-        this.myId = msg.data.playerId;
-        this.drawIce(msg.data.iceRadius);
-      }
-      if (msg.type === 'PLAYERS') {
-        this.infos = new Map(msg.data.players.map((info) => [info.id, info]));
-      }
-      if (msg.type === 'COLLISION') {
-        this.showHit(msg.data);
-      }
-      if (msg.type === 'DASH') {
-        this.onDash(msg.data);
-      }
-      if (msg.type === 'PLAYER_FELL') {
-        this.onFell(msg.data);
-      }
-      if (msg.type === 'ICE_SHRINK_WARNING') {
-        sfx.shrinkWarn();
-        this.warn = { radius: msg.data.newRadius, until: Date.now() + msg.data.inMs + 200 };
-        this.drawIce(this.iceRadius, true);
-      }
-      if (msg.type === 'ICE_SHRINK') {
-        this.warn = null;
-        sfx.shrink()
-        this.cameras.main.shake(250, 0.002);
-      }
-      if (msg.type === 'COUNTDOWN') {
-        this.onCountdown(msg.data.secondsLeft);
-      }
-      if (msg.type === 'STATE') {
-        this.onState(msg.data);
-      }
-      if (msg.type === 'GAME_OVER') {
-        this.onGameOver(msg.data);
-      }
-    };
+    }
+    if (this.found === found) {
+      this.leave();
+      showMenu('Lost the connection to the game');
+    }
+  }
+
+  onMessage(msg) {
+    if (msg.type === 'ERROR' && this.rejoinUntil) {
+      this.ws?.close();
+      return;
+    }
+    if (msg.type === 'ERROR') {
+      this.leave();
+      showMenu(msg.data.message);
+      return;
+    }
+    if (msg.type === 'WELCOME') {
+      this.myId = msg.data.playerId;
+      this.rejoinUntil = null;
+      this.drawIce(msg.data.iceRadius);
+    }
+    if (msg.type === 'PLAYERS') {
+      this.infos = new Map(msg.data.players.map((info) => [info.id, info]));
+    }
+    if (msg.type === 'COLLISION') {
+      this.showHit(msg.data);
+    }
+    if (msg.type === 'DASH') {
+      this.onDash(msg.data);
+    }
+    if (msg.type === 'PLAYER_FELL') {
+      this.onFell(msg.data);
+    }
+    if (msg.type === 'ICE_SHRINK_WARNING') {
+      sfx.shrinkWarn();
+      this.warn = { radius: msg.data.newRadius, until: Date.now() + msg.data.inMs + 200 };
+      this.drawIce(this.iceRadius, true);
+    }
+    if (msg.type === 'ICE_SHRINK') {
+      this.warn = null;
+      sfx.shrink()
+      this.cameras.main.shake(250, 0.002);
+    }
+    if (msg.type === 'COUNTDOWN') {
+      this.onCountdown(msg.data.secondsLeft);
+    }
+    if (msg.type === 'STATE') {
+      this.onState(msg.data);
+    }
+    if (msg.type === 'GAME_OVER') {
+      this.onGameOver(msg.data);
+    }
   }
 
   leave() {
+    this.found = null;
+    this.rejoinUntil = null;
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.close();
