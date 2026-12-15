@@ -64,7 +64,7 @@ public class GameHandler extends TextWebSocketHandler {
             return;
         }
         String playerId = Tokens.verify(secret, hello.token(), hello.matchId());
-        if (playerId == null || !match.hasPlayer(playerId)) {
+        if (playerId == null || !match.canJoin(playerId)) {
             error(session, "BAD_TOKEN", "Invalid token");
             return;
         }
