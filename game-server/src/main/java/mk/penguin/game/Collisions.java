@@ -7,11 +7,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiPredicate;
 
 final class Collisions {
     private final Map<String, Long> lastHit = new HashMap<>();
 
-    List<Msg.Collision> resolve(List<Player> players, long tick) {
+    List<Msg.Collision> resolve(List<Player> players, long tick, BiPredicate<Player, Player> handles) {
         var hits = new ArrayList<Msg.Collision>();
         for (int i = 0; i < players.size(); i++) {
             Player a = players.get(i);
@@ -19,7 +20,7 @@ final class Collisions {
                 continue;
             for (int j = i + 1; j < players.size(); j++) {
                 Player b = players.get(j);
-                if (!b.alive)
+                if (!b.alive || !handles.test(a, b))
                     continue;
                 Msg.Collision hit = collide(a, b, tick);
                 if (hit != null)

@@ -13,6 +13,7 @@ import org.springframework.web.socket.WebSocketSession;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -180,7 +181,17 @@ final class Match {
                 emit(MessageType.DASH, new Msg.Dash(p.id, round(p.x), round(p.y)));
             }
         }
-        var hits = collisions.resolve(new ArrayList<>(mine), runTicks);
+        var alive = players.values().stream().filter(p -> p.alive).toList();
+        var before = new HashMap<String, double[]>();
+        for (Player p : alive) {
+            if (!p.local)
+                before.put(p.id, new double[] { p.x, p.y, p.vx, p.vy });
+        }
+        var hits = collisions.resolve(new ArrayList<>(alive), runTicks, this::handles);
+        for (Msg.Collision hit : hits) {
+            pushRemote(hit.pusherId(), before, null);
+            pushRemote(hit.victimId(), before, hit.pusherId());
+        }
         updateIce();
         holes.update(runTicks, iceRadius);
         for (Player p : mine) {
@@ -195,6 +206,38 @@ final class Match {
             emit(MessageType.COLLISION, hit);
         if (aliveCount() <= 1 || runTicks >= MAX_MATCH_TICKS)
             finish();
+    }
+
+    private boolean handles(Player a, Player b) {
+        if (a.local && b.local)
+            return true;
+        if (!a.local && !b.local)
+            return false;
+        String key = a.id.compareTo(b.id) < 0 ? a.id + "|" + b.id : b.id + "|" + a.id;
+        return self.equals(Wire.ownerOf(key, List.of(a.home, b.home)));
+    }
+
+    private void pushRemote(String playerId, Map<String, double[]> before, String by) {
+        Player p = players.get(playerId);
+        double[] was = before.get(playerId);
+        if (p == null || p.local || was == null)
+            return;
+        mesh.send(p.home, new Wire.Peer("push", id, self, null, null, null,
+                new Wire.Push(p.id, p.x - was[0], p.y - was[1], p.vx - was[2], p.vy - was[3], by)));
+    }
+
+    synchronized void onPush(Wire.Push push) {
+        Player p = players.get(push.tg());
+        if (over || phase != Phase.RUNNING || p == null || !p.local || !p.alive)
+            return;
+        p.x += push.dx();
+        p.y += push.dy();
+        p.vx += push.dvx();
+        p.vy += push.dvy();
+        if (push.by() != null) {
+            p.lastHitBy = push.by();
+            p.lastHitTick = runTicks;
+        }
     }
 
     synchronized void onPeer(String from, List<Wire.Rec> recs, List<Wire.Ev> events) {
@@ -235,7 +278,7 @@ final class Match {
                 p.survivedMs = e.tick() * Rules.TICK_MS;
             }
             Player pusher = fell.pushedBy() == null ? null : players.get(fell.pushedBy());
-            if (pusher != null && !pusher.local)
+            if (pusher != null)
                 pusher.pushes++;
         }
         broadcast(Json.pack(type, e.data()));
@@ -251,7 +294,7 @@ final class Match {
                 .map(p -> new Wire.Rec(p.id, round(p.x), round(p.y), round(p.vx), round(p.vy), p.alive,
                         p.charge, p.dashCd, sessions.containsKey(p.id)))
                 .toList();
-        var msg = new Wire.Peer("state", id, self, null, recs, outbox.isEmpty() ? null : List.copyOf(outbox));
+        var msg = new Wire.Peer("state", id, self, null, recs, outbox.isEmpty() ? null : List.copyOf(outbox), null);
         outbox.clear();
         for (String node : nodes) {
             if (!node.equals(self))
